@@ -1,0 +1,824 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>日本語道場 - JLPT Japanese Study & Speaking Portal</title>
+    <!-- Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Kosugi+Maru&family=M+PLUS+Rounded+1c:wght@400;500;700;800&family=Noto+Sans+JP:wght@400;500;700;900&family=Zen+Maru+Gothic:wght@400;500;700&display=swap" rel="stylesheet">
+    <!-- Lucide icons / Phosphor / FontAwesome CDN -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <!-- html2pdf.js for 1-click PDF download -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+    <!-- Custom Stylesheet -->
+    <link rel="stylesheet" href="/static/css/style.css">
+    <script>
+        if (localStorage.getItem('jlpt_theme') === 'dark') {
+            document.documentElement.setAttribute('data-theme', 'dark');
+        }
+    </script>
+</head>
+<body>
+    <!-- Top Navigation Bar -->
+    <header class="app-header">
+        <div class="header-container">
+            <div class="brand">
+                <div class="brand-icon">
+                    <span>桜</span>
+                </div>
+                <div class="brand-text">
+                    <h1>日本語道場 <span class="brand-sub">Nihongo Dojo</span></h1>
+                    <p class="tagline">JLPT Mastery: Vocab, Kanji, Grammar & Speaking Practice</p>
+                </div>
+            </div>
+
+            <div class="header-controls">
+                <!-- Level Selector Pills -->
+                <div class="level-selector-wrapper">
+                    <span class="ctrl-label"><i class="fa-solid fa-layer-group"></i> Level:</span>
+                    <div id="level-pills" class="level-pills">
+                        <!-- Populated by JS -->
+                    </div>
+                    <button class="btn btn-outline-sm" id="btn-add-level-modal" title="Add Custom Level or Deck">
+                        <i class="fa-solid fa-plus"></i> New Level
+                    </button>
+                </div>
+
+                <!-- Voice / TTS Settings -->
+                <div class="tts-settings-pill">
+                    <button id="btn-toggle-tts-speed" class="tts-speed-btn" title="Click to toggle Japanese speech speed">
+                        <i class="fa-solid fa-volume-high"></i> <span id="tts-speed-label">1.0x Speed</span>
+                    </button>
+                    <span id="voice-indicator" class="voice-badge" title="Japanese Voice Status">
+                        <span class="status-dot online"></span> ja-JP Ready
+                    </span>
+                </div>
+
+                <!-- Dark Mode Toggle -->
+                <button id="btn-theme-toggle" class="theme-toggle-btn" onclick="App.toggleTheme()" title="Toggle Dark / Light Mode">
+                    <i class="fa-solid fa-moon" id="theme-toggle-icon"></i>
+                    <span id="theme-toggle-label">Dark</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Section Navigation Tabs -->
+        <nav class="main-nav">
+            <div class="nav-container">
+                <button class="nav-tab active" data-tab="vocab">
+                    <i class="fa-solid fa-book-open"></i>
+                    <span>Vocabulary</span>
+                    <span class="tab-badge" id="badge-vocab-count">0</span>
+                </button>
+                <button class="nav-tab" data-tab="kanji">
+                    <i class="fa-solid fa-shapes"></i>
+                    <span>Kanji</span>
+                    <span class="tab-badge" id="badge-kanji-count">0</span>
+                </button>
+                <button class="nav-tab" data-tab="grammar">
+                    <i class="fa-solid fa-torii-gate"></i>
+                    <span>Grammar</span>
+                    <span class="tab-badge" id="badge-grammar-count">0</span>
+                </button>
+                <button class="nav-tab nav-tab-highlight" data-tab="games">
+                    <i class="fa-solid fa-gamepad"></i>
+                    <span>Quizzes & Games</span>
+                </button>
+                <button class="nav-tab nav-tab-speaking" data-tab="speaking">
+                    <i class="fa-solid fa-microphone-lines"></i>
+                    <span>Speaking Lab</span>
+                    <span class="tab-pulse-dot"></span>
+                </button>
+            </div>
+        </nav>
+    </header>
+
+    <!-- Main Content Area -->
+    <main class="main-container">
+
+        <!-- LEVEL BANNER -->
+        <section class="level-banner">
+            <div class="level-banner-content">
+                <div class="banner-badge" id="banner-level-code">N5</div>
+                <div>
+                    <h2 id="banner-level-title">JLPT N5 (Beginner)</h2>
+                    <p id="banner-level-desc">Basic Japanese: essential phrases, vocabulary, foundational kanji, and grammar.</p>
+                </div>
+            </div>
+            <div class="banner-actions">
+                <button class="btn btn-primary" id="btn-open-add-item-modal">
+                    <i class="fa-solid fa-circle-plus"></i> Add to this Level
+                </button>
+            </div>
+        </section>
+
+        <!-- TAB 1: VOCABULARY -->
+        <section id="tab-vocab" class="tab-content active">
+            <div class="section-toolbar">
+                <div class="toolbar-search">
+                    <i class="fa-solid fa-magnifying-glass"></i>
+                    <input type="text" id="vocab-search" placeholder="Search vocabulary by word, reading, or English meaning...">
+                </div>
+                <div class="filter-pill-group">
+                    <button class="filter-pill active" id="filter-btn-vocab-all" onclick="App.setFilter('vocab', 'all')">
+                        All (<span id="count-vocab-all">0</span>)
+                    </button>
+                    <button class="filter-pill" id="filter-btn-vocab-unlearned" onclick="App.setFilter('vocab', 'unlearned')">
+                        To Learn (<span id="count-vocab-unlearned">0</span>)
+                    </button>
+                    <button class="filter-pill" id="filter-btn-vocab-learned" onclick="App.setFilter('vocab', 'learned')">
+                        <i class="fa-solid fa-check"></i> Learned (<span id="count-vocab-learned">0</span>)
+                    </button>
+                </div>
+                <div class="learning-progress-pill" title="Learned percentage for this level">
+                    <div class="progress-mini-bar"><div id="progress-vocab-bar" class="progress-mini-fill" style="width: 0%;"></div></div>
+                    <span id="progress-vocab-text">0% Mastered</span>
+                </div>
+                <div class="toolbar-actions">
+                    <button class="btn btn-pdf-sm" onclick="App.exportPDF('vocab')" title="Export JLPT Vocabulary as printable PDF">
+                        <i class="fa-solid fa-file-pdf"></i> Export PDF
+                    </button>
+                    <button class="btn btn-secondary-sm" onclick="App.speakAllVisibleVocab()">
+                        <i class="fa-solid fa-headphones"></i> Listen All
+                    </button>
+                    <button class="btn btn-accent-sm" onclick="Games.startQuickGame('vocab_w2m')">
+                        <i class="fa-solid fa-play"></i> Play Vocab Game
+                    </button>
+                </div>
+            </div>
+
+            <div id="vocab-grid" class="cards-grid">
+                <!-- Dynamically loaded cards -->
+            </div>
+            <div id="vocab-load-more" class="lazy-load-footer hidden"></div>
+            <div id="vocab-empty" class="empty-state hidden">
+                <i class="fa-regular fa-folder-open empty-icon"></i>
+                <p>No vocabulary found matching your filter.</p>
+                <button class="btn btn-primary btn-sm" onclick="App.openAddItemModal('vocab')">Add Word</button>
+            </div>
+        </section>
+
+        <!-- TAB 2: KANJI -->
+        <section id="tab-kanji" class="tab-content">
+            <div class="section-toolbar">
+                <div class="toolbar-search">
+                    <i class="fa-solid fa-magnifying-glass"></i>
+                    <input type="text" id="kanji-search" placeholder="Search kanji by character, reading, or meaning...">
+                </div>
+                <div class="filter-pill-group">
+                    <button class="filter-pill active" id="filter-btn-kanji-all" onclick="App.setFilter('kanji', 'all')">
+                        All (<span id="count-kanji-all">0</span>)
+                    </button>
+                    <button class="filter-pill" id="filter-btn-kanji-unlearned" onclick="App.setFilter('kanji', 'unlearned')">
+                        To Learn (<span id="count-kanji-unlearned">0</span>)
+                    </button>
+                    <button class="filter-pill" id="filter-btn-kanji-learned" onclick="App.setFilter('kanji', 'learned')">
+                        <i class="fa-solid fa-check"></i> Learned (<span id="count-kanji-learned">0</span>)
+                    </button>
+                </div>
+                <div class="learning-progress-pill" title="Learned percentage for this level">
+                    <div class="progress-mini-bar"><div id="progress-kanji-bar" class="progress-mini-fill" style="width: 0%;"></div></div>
+                    <span id="progress-kanji-text">0% Mastered</span>
+                </div>
+                <div class="toolbar-actions">
+                    <button class="btn btn-pdf-sm" onclick="App.exportPDF('kanji')" title="Export JLPT Kanji as printable PDF">
+                        <i class="fa-solid fa-file-pdf"></i> Export PDF
+                    </button>
+                    <button class="btn btn-accent-sm" onclick="Games.startQuickGame('kanji')">
+                        <i class="fa-solid fa-puzzle-piece"></i> Play Kanji Game
+                    </button>
+                </div>
+            </div>
+
+            <div id="kanji-grid" class="cards-grid kanji-cards-grid">
+                <!-- Dynamically loaded cards -->
+            </div>
+            <div id="kanji-load-more" class="lazy-load-footer hidden"></div>
+            <div id="kanji-empty" class="empty-state hidden">
+                <i class="fa-solid fa-pen-nib empty-icon"></i>
+                <p>No kanji entries found matching your filter.</p>
+                <button class="btn btn-primary btn-sm" onclick="App.openAddItemModal('kanji')">Add Kanji</button>
+            </div>
+        </section>
+
+        <!-- TAB 3: GRAMMAR -->
+        <section id="tab-grammar" class="tab-content">
+            <div class="section-toolbar">
+                <div class="toolbar-search">
+                    <i class="fa-solid fa-magnifying-glass"></i>
+                    <input type="text" id="grammar-search" placeholder="Search grammar by pattern, structure, or meaning...">
+                </div>
+                <div class="filter-pill-group">
+                    <button class="filter-pill active" id="filter-btn-grammar-all" onclick="App.setFilter('grammar', 'all')">
+                        All (<span id="count-grammar-all">0</span>)
+                    </button>
+                    <button class="filter-pill" id="filter-btn-grammar-unlearned" onclick="App.setFilter('grammar', 'unlearned')">
+                        To Learn (<span id="count-grammar-unlearned">0</span>)
+                    </button>
+                    <button class="filter-pill" id="filter-btn-grammar-learned" onclick="App.setFilter('grammar', 'learned')">
+                        <i class="fa-solid fa-check"></i> Learned (<span id="count-grammar-learned">0</span>)
+                    </button>
+                </div>
+                <div class="learning-progress-pill" title="Learned percentage for this level">
+                    <div class="progress-mini-bar"><div id="progress-grammar-bar" class="progress-mini-fill" style="width: 0%;"></div></div>
+                    <span id="progress-grammar-text">0% Mastered</span>
+                </div>
+                <div class="toolbar-actions">
+                    <button class="btn btn-pdf-sm" onclick="App.exportPDF('grammar')" title="Export JLPT Grammar as printable PDF">
+                        <i class="fa-solid fa-file-pdf"></i> Export PDF
+                    </button>
+                    <button class="btn btn-accent-sm" onclick="Games.startQuickGame('grammar')">
+                        <i class="fa-solid fa-trophy"></i> Play Grammar Game
+                    </button>
+                </div>
+            </div>
+
+            <div id="grammar-list" class="grammar-list">
+                <!-- Dynamically loaded grammar cards -->
+            </div>
+            <div id="grammar-load-more" class="lazy-load-footer hidden"></div>
+            <div id="grammar-empty" class="empty-state hidden">
+                <i class="fa-solid fa-scroll empty-icon"></i>
+                <p>No grammar points found matching your filter.</p>
+                <button class="btn btn-primary btn-sm" onclick="App.openAddItemModal('grammar')">Add Grammar Point</button>
+            </div>
+        </section>
+
+        <!-- TAB 4: GAMES & QUIZZES -->
+        <section id="tab-games" class="tab-content">
+            <div class="games-hub-header">
+                <h2><i class="fa-solid fa-gamepad"></i> Interactive JLPT Challenge Arena</h2>
+                <p>Test your recall, choose the correct answers, earn combos, and level up!</p>
+            </div>
+
+            <!-- Game Selectors -->
+            <div class="game-modes-grid" id="game-selection-panel">
+                <!-- Game 1: Word to Meaning -->
+                <div class="game-mode-card" onclick="Games.launch('vocab_w2m')">
+                    <div class="mode-badge vocab-badge">Vocab Mode 1</div>
+                    <div class="mode-icon"><i class="fa-solid fa-spell-check"></i></div>
+                    <h3>Word → Meaning</h3>
+                    <p>Read the Japanese word & reading, then pick the correct English meaning from 4 options.</p>
+                    <button class="btn btn-primary btn-block">Start Quiz</button>
+                </div>
+
+                <!-- Game 2: Meaning to Word -->
+                <div class="game-mode-card" onclick="Games.launch('vocab_m2w')">
+                    <div class="mode-badge vocab-badge">Vocab Mode 2</div>
+                    <div class="mode-icon"><i class="fa-solid fa-language"></i></div>
+                    <h3>Meaning → Japanese</h3>
+                    <p>Given the English definition, choose the correct Kanji and Hiragana reading.</p>
+                    <button class="btn btn-primary btn-block">Start Quiz</button>
+                </div>
+
+                <!-- Game 3: Kanji Mastery -->
+                <div class="game-mode-card" onclick="Games.launch('kanji')">
+                    <div class="mode-badge kanji-badge">Kanji Match</div>
+                    <div class="mode-icon"><i class="fa-solid fa-shapes"></i></div>
+                    <h3>Kanji & Reading Quiz</h3>
+                    <p>Match Kanji characters with their Onyomi, Kunyomi readings and core meanings.</p>
+                    <button class="btn btn-primary btn-block">Start Quiz</button>
+                </div>
+
+                <!-- Game 4: Grammar Practice -->
+                <div class="game-mode-card" onclick="Games.launch('grammar')">
+                    <div class="mode-badge grammar-badge">Grammar Challenge</div>
+                    <div class="mode-icon"><i class="fa-solid fa-torii-gate"></i></div>
+                    <h3>Grammar Patterns</h3>
+                    <p>Identify sentence structures, grammatical nuances, and correct meanings.</p>
+                    <button class="btn btn-primary btn-block">Start Quiz</button>
+                </div>
+            </div>
+
+            <!-- Active Game Arena (Hidden until started) -->
+            <div id="active-game-arena" class="game-arena hidden">
+                <div class="arena-topbar">
+                    <button class="btn btn-ghost-sm" onclick="Games.exitGame()">
+                        <i class="fa-solid fa-arrow-left"></i> Exit Game
+                    </button>
+                    <div class="arena-stats">
+                        <span class="stat-pill"><i class="fa-solid fa-star"></i> Score: <b id="game-score">0</b></span>
+                        <span class="stat-pill"><i class="fa-solid fa-fire"></i> Streak: <b id="game-streak">0</b></span>
+                        <span class="stat-pill"><i class="fa-solid fa-list-ol"></i> <span id="game-progress">1 / 10</span></span>
+                    </div>
+                </div>
+
+                <!-- Progress Bar -->
+                <div class="progress-bar-track">
+                    <div id="game-progress-bar" class="progress-bar-fill" style="width: 10%;"></div>
+                </div>
+
+                <!-- Question Card -->
+                <div class="question-container">
+                    <div class="question-subprompt" id="q-subprompt">Choose the correct meaning:</div>
+                    <div class="question-main">
+                        <span id="q-prompt" class="japanese-large">食べる</span>
+                        <button class="btn-audio-circle" id="q-audio-btn" title="Listen to pronunciation">
+                            <i class="fa-solid fa-volume-high"></i>
+                        </button>
+                    </div>
+
+                    <!-- 4 Options Grid -->
+                    <div class="options-grid" id="q-options">
+                        <!-- Populated by JS -->
+                    </div>
+
+                    <!-- Immediate Feedback Bar -->
+                    <div id="q-feedback" class="question-feedback hidden">
+                        <div class="feedback-msg" id="q-feedback-text"></div>
+                        <button class="btn btn-primary" id="btn-next-question" onclick="Games.nextQuestion()">
+                            Next Question <i class="fa-solid fa-arrow-right"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Game Results Screen -->
+            <div id="game-results-screen" class="game-results hidden">
+                <div class="results-card">
+                    <div class="results-trophy" id="results-icon"><i class="fa-solid fa-trophy"></i></div>
+                    <h2 id="results-headline">Awesome Job!</h2>
+                    <p id="results-subtitle">You completed the session!</p>
+
+                    <div class="results-score-box">
+                        <div class="score-circle">
+                            <span id="results-percentage">100%</span>
+                        </div>
+                        <div class="score-details">
+                            <p>Correct Answers: <strong id="results-correct">10</strong> / <span id="results-total">10</span></p>
+                            <p>Max Streak: <strong id="results-max-streak">10</strong> 🔥</p>
+                            <p>Total Points: <strong id="results-points">1,000</strong></p>
+                        </div>
+                    </div>
+
+                    <div class="results-actions">
+                        <button class="btn btn-primary" onclick="Games.replayCurrentGame()">
+                            <i class="fa-solid fa-rotate-right"></i> Play Again
+                        </button>
+                        <button class="btn btn-outline" onclick="Games.exitGame()">
+                            <i class="fa-solid fa-house"></i> Back to Hub
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- TAB 5: SPEAKING LESSON LAB -->
+        <section id="tab-speaking" class="tab-content">
+            <div class="speaking-header">
+                <div>
+                    <h2><i class="fa-solid fa-microphone-lines"></i> Japanese Reading & Speaking Studio</h2>
+                    <p>Read level-appropriate Japanese paragraphs aloud. Our AI listens via your microphone, detects your pronunciation, and checks your reading accuracy!</p>
+                </div>
+                <div class="speaking-controls">
+                    <button class="btn btn-outline-sm" id="btn-toggle-furigana" onclick="Speaking.toggleFurigana()">
+                        <i class="fa-solid fa-font"></i> <span id="furigana-toggle-text">Hide Furigana</span>
+                    </button>
+                    <button class="btn btn-secondary-sm" onclick="App.openAddItemModal('speaking')">
+                        <i class="fa-solid fa-plus"></i> Add Passage
+                    </button>
+                </div>
+            </div>
+
+            <!-- Passage Selector Tabs -->
+            <div class="passage-tabs" id="passage-selector-tabs">
+                <!-- Populated dynamically -->
+            </div>
+
+            <!-- Active Speaking Passage Studio -->
+            <div class="speaking-studio-card">
+                <div class="studio-top">
+                    <h3 id="speaking-passage-title">日本の四季 (Four Seasons in Japan)</h3>
+                    <div class="studio-native-tts">
+                        <button class="btn btn-speaker" id="btn-speak-passage" onclick="Speaking.playNativeReading()">
+                            <i class="fa-solid fa-circle-play"></i> <span>Listen to Native Audio</span>
+                        </button>
+                        <button class="btn btn-ghost-sm" onclick="Speaking.stopAudio()" title="Stop Audio">
+                            <i class="fa-solid fa-circle-stop"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Japanese Reading Passage Box -->
+                <div class="passage-box" id="passage-display-box">
+                    <!-- Furigana Ruby or Plain Japanese inserted here -->
+                </div>
+
+                <!-- English Translation Accordion -->
+                <div class="translation-toggle-bar" onclick="Speaking.toggleTranslation()">
+                    <span><i class="fa-solid fa-language"></i> English Meaning & Key Vocabulary</span>
+                    <i class="fa-solid fa-chevron-down" id="translation-chevron"></i>
+                </div>
+                <div class="translation-drawer hidden" id="passage-translation-drawer">
+                    <p class="translation-text" id="passage-translation-text"></p>
+                    <div class="vocab-notes-tags" id="passage-vocab-tags"></div>
+                </div>
+
+                <!-- Speech Recognition Mic Section -->
+                <div class="microphone-section">
+                    <div class="mic-status-banner" id="mic-status-banner">
+                        <span class="mic-status-indicator" id="mic-indicator"></span>
+                        <span id="mic-status-text">Click the microphone button and read the paragraph clearly in Japanese.</span>
+                    </div>
+
+                    <div class="mic-action-row">
+                        <button class="btn-mic" id="btn-mic-toggle" onclick="Speaking.toggleMicrophone()">
+                            <div class="mic-ripple" id="mic-ripple"></div>
+                            <i class="fa-solid fa-microphone" id="mic-icon"></i>
+                        </button>
+                        <div class="mic-action-hint">
+                            <h4 id="mic-action-heading">Press to Start Speaking</h4>
+                            <p id="mic-action-sub">Microphone language configured to <strong>日本語 (Japanese)</strong></p>
+                        </div>
+                        <div class="mic-secondary-actions">
+                            <button class="btn btn-secondary btn-sm" id="btn-check-speaking" onclick="Speaking.evaluateSpeech()" disabled>
+                                <i class="fa-solid fa-circle-check"></i> Check Accuracy
+                            </button>
+                            <button class="btn btn-ghost-sm" onclick="Speaking.clearTranscript()" title="Clear Transcript">
+                                <i class="fa-solid fa-eraser"></i> Clear
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Live Transcription Box -->
+                    <div class="transcription-container">
+                        <div class="transcription-label">
+                            <span><i class="fa-solid fa-comment-dots"></i> Speech Recognized:</span>
+                            <span class="transcript-counter" id="transcript-char-count">0 characters</span>
+                        </div>
+                        <div class="transcription-box" id="transcription-box" contenteditable="true" placeholder="Your spoken Japanese will appear here in real time... You can also type or edit here if you don't have a working microphone."></div>
+                    </div>
+
+                    <!-- Evaluation & Accuracy Result Card -->
+                    <div class="evaluation-result-card hidden" id="evaluation-card">
+                        <div class="eval-header">
+                            <div class="eval-score-ring">
+                                <span class="eval-number" id="eval-score-number">95%</span>
+                                <span class="eval-unit">Accuracy</span>
+                            </div>
+                            <div class="eval-summary">
+                                <span class="eval-grade-badge" id="eval-grade-badge">Mastered! (完璧)</span>
+                                <p class="eval-feedback-msg" id="eval-feedback-msg">Fantastic pronunciation! Your Japanese speaking is extremely clear.</p>
+                            </div>
+                        </div>
+
+                        <!-- Text Comparison Diff Highlights -->
+                        <div class="diff-breakdown">
+                            <h4>Comparison Breakdown:</h4>
+                            <div class="diff-legend">
+                                <span class="legend-item"><span class="legend-dot green"></span> Matched Words</span>
+                                <span class="legend-item"><span class="legend-dot red"></span> Missing / Misheard Words</span>
+                            </div>
+                            <div class="diff-output-box" id="diff-output-box"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- MODAL: ADD LEVEL -->
+    <div class="modal-overlay hidden" id="modal-add-level">
+        <div class="modal-card">
+            <div class="modal-header">
+                <h3><i class="fa-solid fa-folder-plus"></i> Create New Study Level / Playlist</h3>
+                <button class="modal-close" onclick="App.closeModals()">&times;</button>
+            </div>
+            <form id="form-add-level" onsubmit="App.handleCreateLevel(event)">
+                <div class="form-group">
+                    <label>Level Code (e.g. N2, N1, Anime, Travel):</label>
+                    <input type="text" id="new-level-code" required placeholder="e.g. N2" maxlength="12">
+                </div>
+                <div class="form-group">
+                    <label>Level Title:</label>
+                    <input type="text" id="new-level-title" required placeholder="e.g. JLPT N2 (Pre-Advanced)">
+                </div>
+                <div class="form-group">
+                    <label>Description:</label>
+                    <textarea id="new-level-desc" rows="3" placeholder="Brief explanation of this study level..."></textarea>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline" onclick="App.closeModals()">Cancel</button>
+                    <button type="submit" class="btn btn-primary"><i class="fa-solid fa-check"></i> Create Level</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- MODAL: ADD CONTENT (VOCAB / KANJI / GRAMMAR / SPEAKING) -->
+    <div class="modal-overlay hidden" id="modal-add-item">
+        <div class="modal-card modal-large">
+            <div class="modal-header">
+                <h3><i class="fa-solid fa-pen-to-square"></i> Add New Study Content</h3>
+                <button class="modal-close" onclick="App.closeModals()">&times;</button>
+            </div>
+
+            <!-- Content Type Switcher -->
+            <div class="modal-type-tabs">
+                <button type="button" class="modal-tab active" data-type="vocab" onclick="App.switchModalType('vocab')">
+                    <i class="fa-solid fa-book"></i> Vocabulary
+                </button>
+                <button type="button" class="modal-tab" data-type="kanji" onclick="App.switchModalType('kanji')">
+                    <i class="fa-solid fa-shapes"></i> Kanji
+                </button>
+                <button type="button" class="modal-tab" data-type="grammar" onclick="App.switchModalType('grammar')">
+                    <i class="fa-solid fa-torii-gate"></i> Grammar
+                </button>
+                <button type="button" class="modal-tab" data-type="speaking" onclick="App.switchModalType('speaking')">
+                    <i class="fa-solid fa-microphone-lines"></i> Speaking Lesson
+                </button>
+            </div>
+
+            <!-- FORM 1: VOCABULARY -->
+            <form id="form-add-vocab" class="item-form active" onsubmit="App.handleCreateVocab(event)">
+                <div class="form-row">
+                    <div class="form-group flex-1">
+                        <label>Japanese Word / Kanji: *</label>
+                        <input type="text" id="vocab-word" required placeholder="e.g. 食べる">
+                    </div>
+                    <div class="form-group flex-1">
+                        <label>Hiragana Reading: *</label>
+                        <input type="text" id="vocab-reading" required placeholder="e.g. たべる">
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>English Meaning: *</label>
+                    <input type="text" id="vocab-meaning" required placeholder="e.g. to eat">
+                </div>
+
+                <div class="form-section-heading">Example Sentences (2-3 Sentences)</div>
+                <div id="vocab-sentences-wrapper">
+                    <div class="sentence-input-block">
+                        <div class="form-group">
+                            <label>Sentence 1 (Japanese):</label>
+                            <input type="text" class="vocab-s-jp" placeholder="e.g. 毎朝パンを食べます。" required>
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group flex-1">
+                                <label>Reading Aid (Kana):</label>
+                                <input type="text" class="vocab-s-rd" placeholder="e.g. まいあさ パンを たべます。">
+                            </div>
+                            <div class="form-group flex-1">
+                                <label>English Meaning:</label>
+                                <input type="text" class="vocab-s-en" placeholder="e.g. I eat bread every morning." required>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="sentence-input-block">
+                        <div class="form-group">
+                            <label>Sentence 2 (Japanese):</label>
+                            <input type="text" class="vocab-s-jp" placeholder="e.g. 日本料理を食べたことがありますか。">
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group flex-1">
+                                <label>Reading Aid (Kana):</label>
+                                <input type="text" class="vocab-s-rd" placeholder="e.g. にほんりょうりを たべたことが ありますか。">
+                            </div>
+                            <div class="form-group flex-1">
+                                <label>English Meaning:</label>
+                                <input type="text" class="vocab-s-en" placeholder="e.g. Have you ever eaten Japanese food?">
+                            </div>
+                        </div>
+                    </div>
+                    <div class="sentence-input-block">
+                        <div class="form-group">
+                            <label>Sentence 3 (Japanese - Optional):</label>
+                            <input type="text" class="vocab-s-jp" placeholder="e.g. 晩ご飯を一緒に食べましょう。">
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group flex-1">
+                                <label>Reading Aid (Kana):</label>
+                                <input type="text" class="vocab-s-rd" placeholder="e.g. ばんごはんを いっしょに たべましょう。">
+                            </div>
+                            <div class="form-group flex-1">
+                                <label>English Meaning:</label>
+                                <input type="text" class="vocab-s-en" placeholder="e.g. Let's eat dinner together.">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline" onclick="App.closeModals()">Cancel</button>
+                    <button type="submit" class="btn btn-primary"><i class="fa-solid fa-save"></i> Save Vocabulary</button>
+                </div>
+            </form>
+
+            <!-- FORM 2: KANJI -->
+            <form id="form-add-kanji" class="item-form" onsubmit="App.handleCreateKanji(event)">
+                <div class="form-row">
+                    <div class="form-group flex-1">
+                        <label>Kanji Character: *</label>
+                        <input type="text" id="kanji-character" required placeholder="e.g. 食" maxlength="2">
+                    </div>
+                    <div class="form-group flex-2">
+                        <label>English Meaning: *</label>
+                        <input type="text" id="kanji-meaning" required placeholder="e.g. eat, food">
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group flex-1">
+                        <label>Onyomi (Katakana):</label>
+                        <input type="text" id="kanji-onyomi" placeholder="e.g. ショク, ジキ">
+                    </div>
+                    <div class="form-group flex-1">
+                        <label>Kunyomi (Hiragana):</label>
+                        <input type="text" id="kanji-kunyomi" placeholder="e.g. た・べる, く・う">
+                    </div>
+                </div>
+
+                <div class="form-section-heading">2-4 Compound Words (Jukugo) with Sentences</div>
+                <div id="kanji-compounds-wrapper">
+                    <!-- Compound 1 -->
+                    <div class="compound-input-block">
+                        <div class="form-row">
+                            <div class="form-group flex-1">
+                                <label>Compound Word 1: *</label>
+                                <input type="text" class="k-c-word" placeholder="e.g. 食べる" required>
+                            </div>
+                            <div class="form-group flex-1">
+                                <label>Reading:</label>
+                                <input type="text" class="k-c-reading" placeholder="e.g. たべる" required>
+                            </div>
+                            <div class="form-group flex-1">
+                                <label>Meaning:</label>
+                                <input type="text" class="k-c-meaning" placeholder="e.g. to eat" required>
+                            </div>
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group flex-2">
+                                <label>Example Sentence (JP):</label>
+                                <input type="text" class="k-c-sent" placeholder="e.g. 毎日果物を食べます。">
+                            </div>
+                            <div class="form-group flex-2">
+                                <label>Sentence Translation (EN):</label>
+                                <input type="text" class="k-c-sent-en" placeholder="e.g. I eat fruit every day.">
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Compound 2 -->
+                    <div class="compound-input-block">
+                        <div class="form-row">
+                            <div class="form-group flex-1">
+                                <label>Compound Word 2: *</label>
+                                <input type="text" class="k-c-word" placeholder="e.g. 食事" required>
+                            </div>
+                            <div class="form-group flex-1">
+                                <label>Reading:</label>
+                                <input type="text" class="k-c-reading" placeholder="e.g. しょくじ" required>
+                            </div>
+                            <div class="form-group flex-1">
+                                <label>Meaning:</label>
+                                <input type="text" class="k-c-meaning" placeholder="e.g. meal" required>
+                            </div>
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group flex-2">
+                                <label>Example Sentence (JP):</label>
+                                <input type="text" class="k-c-sent" placeholder="e.g. 友達と食事をしました。">
+                            </div>
+                            <div class="form-group flex-2">
+                                <label>Sentence Translation (EN):</label>
+                                <input type="text" class="k-c-sent-en" placeholder="e.g. I had a meal with a friend.">
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Compound 3 -->
+                    <div class="compound-input-block">
+                        <div class="form-row">
+                            <div class="form-group flex-1">
+                                <label>Compound Word 3 (Optional):</label>
+                                <input type="text" class="k-c-word" placeholder="e.g. 朝食">
+                            </div>
+                            <div class="form-group flex-1">
+                                <label>Reading:</label>
+                                <input type="text" class="k-c-reading" placeholder="e.g. ちょうしょく">
+                            </div>
+                            <div class="form-group flex-1">
+                                <label>Meaning:</label>
+                                <input type="text" class="k-c-meaning" placeholder="e.g. breakfast">
+                            </div>
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group flex-2">
+                                <label>Example Sentence (JP):</label>
+                                <input type="text" class="k-c-sent" placeholder="e.g. 7時に朝食をとります。">
+                            </div>
+                            <div class="form-group flex-2">
+                                <label>Sentence Translation (EN):</label>
+                                <input type="text" class="k-c-sent-en" placeholder="e.g. I have breakfast at 7.">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline" onclick="App.closeModals()">Cancel</button>
+                    <button type="submit" class="btn btn-primary"><i class="fa-solid fa-save"></i> Save Kanji</button>
+                </div>
+            </form>
+
+            <!-- FORM 3: GRAMMAR -->
+            <form id="form-add-grammar" class="item-form" onsubmit="App.handleCreateGrammar(event)">
+                <div class="form-row">
+                    <div class="form-group flex-1">
+                        <label>Grammar Point / Title: *</label>
+                        <input type="text" id="grammar-title" required placeholder="e.g. 〜てはいけません">
+                    </div>
+                    <div class="form-group flex-1">
+                        <label>Structure / Pattern: *</label>
+                        <input type="text" id="grammar-structure" required placeholder="e.g. Verb [て-form] + はいけません">
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>Explanation / Meaning: *</label>
+                    <input type="text" id="grammar-meaning" required placeholder="e.g. You must not / Not allowed to (prohibition)">
+                </div>
+
+                <div class="form-section-heading">2-5 Example Sentences</div>
+                <div id="grammar-sentences-wrapper">
+                    <div class="sentence-input-block">
+                        <div class="form-group">
+                            <label>Sentence 1 (Japanese): *</label>
+                            <input type="text" class="g-s-jp" placeholder="e.g. 教室で大声を出してはいけません。" required>
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group flex-1">
+                                <label>Reading Aid (Kana):</label>
+                                <input type="text" class="g-s-rd" placeholder="e.g. きょうしつで おおごえを だしてはいけません。">
+                            </div>
+                            <div class="form-group flex-1">
+                                <label>English Meaning: *</label>
+                                <input type="text" class="g-s-en" placeholder="e.g. You must not shout in the classroom." required>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="sentence-input-block">
+                        <div class="form-group">
+                            <label>Sentence 2 (Japanese): *</label>
+                            <input type="text" class="g-s-jp" placeholder="e.g. 美術館で写真を撮ってはいけません。" required>
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group flex-1">
+                                <label>Reading Aid (Kana):</label>
+                                <input type="text" class="g-s-rd" placeholder="e.g. びじゅつかんで しゃしんを とってはいけません。">
+                            </div>
+                            <div class="form-group flex-1">
+                                <label>English Meaning: *</label>
+                                <input type="text" class="g-s-en" placeholder="e.g. You must not take photos in the museum." required>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline" onclick="App.closeModals()">Cancel</button>
+                    <button type="submit" class="btn btn-primary"><i class="fa-solid fa-save"></i> Save Grammar Point</button>
+                </div>
+            </form>
+
+            <!-- FORM 4: SPEAKING LESSON -->
+            <form id="form-add-speaking" class="item-form" onsubmit="App.handleCreateSpeaking(event)">
+                <div class="form-group">
+                    <label>Lesson Title: *</label>
+                    <input type="text" id="speaking-title" required placeholder="e.g. 朝の散歩 (Morning Walk)">
+                </div>
+                <div class="form-group">
+                    <label>Reading Paragraph (Japanese with Kanji): *</label>
+                    <textarea id="speaking-target-text" rows="4" required placeholder="Write or paste Japanese passage here..."></textarea>
+                </div>
+                <div class="form-group">
+                    <label>Furigana Ruby Version (Optional HTML ruby markup or leave blank to auto-use paragraph):</label>
+                    <textarea id="speaking-furigana-text" rows="3" placeholder="e.g. <ruby>毎朝<rt>まいあさ</rt></ruby>散歩します。 (Optional)"></textarea>
+                </div>
+                <div class="form-group">
+                    <label>English Translation: *</label>
+                    <textarea id="speaking-english" rows="3" required placeholder="English translation for learner comprehension..."></textarea>
+                </div>
+
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline" onclick="App.closeModals()">Cancel</button>
+                    <button type="submit" class="btn btn-primary"><i class="fa-solid fa-save"></i> Save Speaking Lesson</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Hidden Print & PDF Export Container -->
+    <div id="pdf-export-container" class="pdf-export-container hidden"></div>
+
+    <!-- Notification Toast Container -->
+    <div id="toast-container" class="toast-container"></div>
+
+    <!-- App Scripts -->
+    <script src="/static/js/app.js"></script>
+    <script src="/static/js/games.js"></script>
+    <script src="/static/js/speaking.js"></script>
+</body>
+</html>
+ 
