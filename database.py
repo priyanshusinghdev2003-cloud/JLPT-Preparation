@@ -4,7 +4,10 @@ import os
 import random
 from seed_data import SEED_LEVELS, SEED_VOCABULARY, SEED_KANJI, SEED_GRAMMAR, SEED_SPEAKING
 
-DB_PATH = os.path.join(os.path.dirname(__file__), "jlpt.db")
+if os.environ.get("VERCEL"):
+    DB_PATH = "/tmp/jlpt.db"
+else:
+    DB_PATH = os.path.join(os.path.dirname(__file__), "jlpt.db")
 
 def get_connection():
     conn = sqlite3.connect(DB_PATH)
