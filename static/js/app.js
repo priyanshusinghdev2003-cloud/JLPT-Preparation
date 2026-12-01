@@ -240,10 +240,13 @@ const App = (() => {
             const raw = localStorage.getItem(STORAGE_KEY);
             if (!raw) return { vocab: [], kanji: [], grammar: [] };
             const parsed = JSON.parse(raw);
+            const normalizeIds = ids => Array.isArray(ids)
+                ? [...new Set(ids.map(Number).filter(id => Number.isSafeInteger(id) && id > 0))]
+                : [];
             return {
-                vocab: Array.isArray(parsed.vocab) ? parsed.vocab : [],
-                kanji: Array.isArray(parsed.kanji) ? parsed.kanji : [],
-                grammar: Array.isArray(parsed.grammar) ? parsed.grammar : []
+                vocab: normalizeIds(parsed.vocab),
+                kanji: normalizeIds(parsed.kanji),
+                grammar: normalizeIds(parsed.grammar)
             };
         } catch (e) {
             return { vocab: [], kanji: [], grammar: [] };
@@ -258,9 +261,13 @@ const App = (() => {
         }
     }
 
-    function isLearned(type, id) {
+    function getLearnedIds(type) {
         const store = getLearnedStore();
-        return (store[type] || []).includes(id);
+        return store[type] || [];
+    }
+
+    function isLearned(type, id) {
+        return getLearnedIds(type).includes(id);
     }
 
     function toggleLearned(type, id) {
@@ -270,38 +277,21 @@ const App = (() => {
         const wasLearned = idx !== -1;
         if (wasLearned) {
             store[type].splice(idx, 1);
-            showToast("Marked as to learn", "info");
+            showToast("Moved back to To Learn section", "info");
         } else {
             store[type].push(id);
             playSound("correct");
-            showToast("Marked as Learned! 覚え済み ✓", "success");
+            showToast("Moved to Learned section! 覚え済み ✓", "success");
         }
         saveLearnedStore(store);
-
-        // Update stats and either update card in-place (for 'all' filter) or re-filter
-        if ((currentFilters[type] || 'all') === 'all') {
-            updateLearnedStats(type);
-            const cardEl = document.querySelector(`[data-item-type="${type}"][data-item-id="${id}"]`);
-            if (cardEl) {
-                const nowLearned = !wasLearned;
-                cardEl.classList.toggle("is-learned", nowLearned);
-                const btn = cardEl.querySelector(".btn-learned-toggle");
-                if (btn) {
-                    btn.classList.toggle("learned", nowLearned);
-                    btn.title = nowLearned ? "Click to mark as to learn" : "Click to mark as remembered / learned";
-                    btn.innerHTML = `<i class="fa-solid fa-${nowLearned ? 'circle-check' : 'bookmark'}"></i> ${nowLearned ? 'Learned ✓' : 'Mark Learned'}`;
-                }
-            }
-        } else {
-            applyFilters(type);
-        }
+        applyFilters(type);
     }
 
     // --- Filter State & Progress Calculation ---
     const currentFilters = {
-        vocab: 'all',
-        kanji: 'all',
-        grammar: 'all'
+        vocab: 'unlearned',
+        kanji: 'unlearned',
+        grammar: 'unlearned'
     };
 
     function setFilter(type, filter) {
@@ -445,9 +435,9 @@ const App = (() => {
                     <div style="display: flex; gap: 6px; align-items: center;">
                         <button class="btn-learned-toggle ${isItemLearned ? 'learned' : ''}" 
                                 onclick="App.toggleLearned('vocab', ${item.id})" 
-                                title="${isItemLearned ? 'Click to mark as to learn' : 'Click to mark as remembered / learned'}">
-                            <i class="fa-solid fa-${isItemLearned ? 'circle-check' : 'bookmark'}"></i> 
-                            ${isItemLearned ? 'Learned ✓' : 'Mark Learned'}
+                                title="${isItemLearned ? 'Move back to To Learn section' : 'Mark as Learned (moves to Learned section)'}">
+                            <i class="fa-solid fa-${isItemLearned ? 'rotate-left' : 'bookmark'}"></i>
+                            ${isItemLearned ? 'Move Back' : 'Mark Learned'}
                         </button>
                         <button class="btn-audio-circle" onclick="App.speakAudio('${item.word.replace(/'/g, "\\'")}', this)" title="Speak word">
                             <i class="fa-solid fa-volume-high"></i>
@@ -515,7 +505,7 @@ const App = (() => {
                         <button class="btn-ghost-sm" style="padding: 2px 4px; font-size: 0.75rem;" onclick="App.speakAudio('${c.sentence.replace(/'/g, "\\'")}', this)">
                             <i class="fa-solid fa-volume-high"></i>
                         </button>
-                        <br><small style="color: #64748b;">${c.sentence_en || ''}</small>
+                        <br><small class="muted-subtext">${c.sentence_en || ''}</small>
                     </div>
                 ` : ''}
             </div>
@@ -536,9 +526,9 @@ const App = (() => {
                             <div style="display: flex; gap: 6px; align-items: center;">
                                 <button class="btn-learned-toggle ${isItemLearned ? 'learned' : ''}" 
                                         onclick="App.toggleLearned('kanji', ${item.id})" 
-                                        title="${isItemLearned ? 'Click to mark as to learn' : 'Click to mark as remembered / learned'}">
-                                    <i class="fa-solid fa-${isItemLearned ? 'circle-check' : 'bookmark'}"></i> 
-                                    ${isItemLearned ? 'Learned ✓' : 'Mark Learned'}
+                                        title="${isItemLearned ? 'Move back to To Learn section' : 'Mark as Learned (moves to Learned section)'}">
+                                    <i class="fa-solid fa-${isItemLearned ? 'rotate-left' : 'bookmark'}"></i>
+                                    ${isItemLearned ? 'Move Back' : 'Mark Learned'}
                                 </button>
                                 <button class="btn-audio-circle" onclick="App.speakAudio('${item.character}', this)" title="Speak kanji">
                                     <i class="fa-solid fa-volume-high"></i>
@@ -623,9 +613,9 @@ const App = (() => {
                     <div style="display: flex; gap: 6px; align-items: center;">
                         <button class="btn-learned-toggle ${isItemLearned ? 'learned' : ''}" 
                                 onclick="App.toggleLearned('grammar', ${item.id})" 
-                                title="${isItemLearned ? 'Click to mark as to learn' : 'Click to mark as remembered / learned'}">
-                            <i class="fa-solid fa-${isItemLearned ? 'circle-check' : 'bookmark'}"></i> 
-                            ${isItemLearned ? 'Learned ✓' : 'Mark Learned'}
+                                title="${isItemLearned ? 'Move back to To Learn section' : 'Mark as Learned (moves to Learned section)'}">
+                            <i class="fa-solid fa-${isItemLearned ? 'rotate-left' : 'bookmark'}"></i>
+                            ${isItemLearned ? 'Move Back' : 'Mark Learned'}
                         </button>
                         <button class="btn-audio-circle" onclick="App.speakAudio('${item.title.replace(/〜/g, '').replace(/'/g, "\\'")}', this)" title="Speak grammar pattern">
                             <i class="fa-solid fa-volume-high"></i>
@@ -639,7 +629,7 @@ const App = (() => {
                 <p class="grammar-meaning-desc">${item.meaning}</p>
 
                 <div class="sentences-list">
-                    <h4 style="font-size: 0.82rem; text-transform: uppercase; color: #64748b; margin-bottom: 6px;">Example Sentences:</h4>
+                    <h4 class="sentences-heading">Example Sentences:</h4>
                     ${sentencesHtml}
                 </div>
             </div>
@@ -1224,6 +1214,7 @@ const App = (() => {
         toggleLearned,
         setFilter,
         exportPDF,
-        isLearned
+        isLearned,
+        getLearnedIds
     };
 })();

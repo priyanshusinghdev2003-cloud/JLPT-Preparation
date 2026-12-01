@@ -84,8 +84,37 @@ def init_db():
     count = cursor.fetchone()[0]
     if count == 0:
         seed_initial_data(conn)
+    sync_n4_grammar(conn)
 
     conn.close()
+
+def sync_n4_grammar(conn):
+    level = conn.execute("SELECT id FROM levels WHERE code = 'N4'").fetchone()
+    if not level:
+        return
+
+    level_id = level["id"]
+    cursor = conn.cursor()
+    for grammar in SEED_GRAMMAR.get("N4", []):
+        exists = cursor.execute(
+            "SELECT 1 FROM grammar WHERE level_id = ? AND title = ?",
+            (level_id, grammar["title"])
+        ).fetchone()
+        if exists:
+            continue
+
+        cursor.execute(
+            "INSERT INTO grammar (level_id, title, structure, meaning, sentences) VALUES (?, ?, ?, ?, ?)",
+            (
+                level_id,
+                grammar["title"],
+                grammar["structure"],
+                grammar["meaning"],
+                json.dumps(grammar["sentences"], ensure_ascii=False)
+            )
+        )
+
+    conn.commit()
 
 def seed_initial_data(conn):
     cursor = conn.cursor()
@@ -357,15 +386,25 @@ def add_speaking_lesson(level_code, title, target_text, furigana_text, english_t
     return new_id
 
 # --- Quiz / Game Generation Helpers ---
-def generate_vocab_quiz(level_code, mode="word_to_meaning", count=10):
+def _filter_quiz_items(items, include_ids=None, exclude_ids=None):
+    if include_ids is not None:
+        id_set = set(include_ids)
+        return [x for x in items if x["id"] in id_set]
+    if exclude_ids is not None:
+        id_set = set(exclude_ids)
+        return [x for x in items if x["id"] not in id_set]
+    return items
+
+def generate_vocab_quiz(level_code, mode="word_to_meaning", count=10, include_ids=None, exclude_ids=None):
     """
     mode:
     - 'word_to_meaning': Given Japanese word + reading -> choose correct English meaning
     - 'meaning_to_word': Given English meaning -> choose correct Japanese word (word + reading)
     """
-    items = get_vocabulary(level_code)
+    level_items = get_vocabulary(level_code)
+    items = _filter_quiz_items(level_items, include_ids, exclude_ids)
     # If this level has fewer than 4 items, also pull from other levels to ensure 4 options
-    all_items = get_vocabulary() if len(items) < 4 else items
+    all_items = get_vocabulary() if len(level_items) < 4 else level_items
     if not items:
         return []
 
@@ -407,15 +446,16 @@ def generate_vocab_quiz(level_code, mode="word_to_meaning", count=10):
             })
     return quiz
 
-def generate_kanji_quiz(level_code, count=10):
+def generate_kanji_quiz(level_code, count=10, include_ids=None, exclude_ids=None):
     """
     Kanji Game:
     - Given Kanji -> pick English meaning
     - Given Kanji -> pick Onyomi / Kunyomi
     - Given Meaning -> pick the Kanji
     """
-    items = get_kanji(level_code)
-    all_items = get_kanji() if len(items) < 4 else items
+    level_items = get_kanji(level_code)
+    items = _filter_quiz_items(level_items, include_ids, exclude_ids)
+    all_items = get_kanji() if len(level_items) < 4 else level_items
     if not items:
         return []
 
@@ -469,9 +509,10 @@ def generate_kanji_quiz(level_code, count=10):
             })
     return quiz
 
-def generate_grammar_quiz(level_code, count=10):
-    items = get_grammar(level_code)
-    all_items = get_grammar() if len(items) < 4 else items
+def generate_grammar_quiz(level_code, count=10, include_ids=None, exclude_ids=None):
+    level_items = get_grammar(level_code)
+    items = _filter_quiz_items(level_items, include_ids, exclude_ids)
+    all_items = get_grammar() if len(level_items) < 4 else level_items
     if not items:
         return []
 

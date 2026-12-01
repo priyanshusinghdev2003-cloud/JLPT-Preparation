@@ -176,27 +176,44 @@ def speaking_endpoint():
     items = db.get_speaking_lessons(level_code)
     return jsonify(items)
 
+def _parse_id_list(param_name):
+    raw = request.args.get(param_name)
+    if raw is None or raw.strip() == "":
+        return None
+    ids = []
+    for part in raw.split(","):
+        part = part.strip()
+        if part.isdigit():
+            ids.append(int(part))
+    return ids
+
 # --- Quizzes / Games ---
 @app.route("/api/quiz/vocab")
 def quiz_vocab():
     level_code = request.args.get("level", "N5")
     mode = request.args.get("mode", "word_to_meaning")
     count = int(request.args.get("count", 10))
-    quiz = db.generate_vocab_quiz(level_code, mode=mode, count=count)
+    include_ids = _parse_id_list("include_ids")
+    exclude_ids = _parse_id_list("exclude_ids")
+    quiz = db.generate_vocab_quiz(level_code, mode=mode, count=count, include_ids=include_ids, exclude_ids=exclude_ids)
     return jsonify(quiz)
 
 @app.route("/api/quiz/kanji")
 def quiz_kanji():
     level_code = request.args.get("level", "N5")
     count = int(request.args.get("count", 10))
-    quiz = db.generate_kanji_quiz(level_code, count=count)
+    include_ids = _parse_id_list("include_ids")
+    exclude_ids = _parse_id_list("exclude_ids")
+    quiz = db.generate_kanji_quiz(level_code, count=count, include_ids=include_ids, exclude_ids=exclude_ids)
     return jsonify(quiz)
 
 @app.route("/api/quiz/grammar")
 def quiz_grammar():
     level_code = request.args.get("level", "N5")
     count = int(request.args.get("count", 10))
-    quiz = db.generate_grammar_quiz(level_code, count=count)
+    include_ids = _parse_id_list("include_ids")
+    exclude_ids = _parse_id_list("exclude_ids")
+    quiz = db.generate_grammar_quiz(level_code, count=count, include_ids=include_ids, exclude_ids=exclude_ids)
     return jsonify(quiz)
 
 # --- Speech Accuracy Checker ---

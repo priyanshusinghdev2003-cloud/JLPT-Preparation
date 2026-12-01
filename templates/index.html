@@ -122,14 +122,14 @@
                     <input type="text" id="vocab-search" placeholder="Search vocabulary by word, reading, or English meaning...">
                 </div>
                 <div class="filter-pill-group">
-                    <button class="filter-pill active" id="filter-btn-vocab-all" onclick="App.setFilter('vocab', 'all')">
-                        All (<span id="count-vocab-all">0</span>)
-                    </button>
-                    <button class="filter-pill" id="filter-btn-vocab-unlearned" onclick="App.setFilter('vocab', 'unlearned')">
+                    <button class="filter-pill active" id="filter-btn-vocab-unlearned" onclick="App.setFilter('vocab', 'unlearned')">
                         To Learn (<span id="count-vocab-unlearned">0</span>)
                     </button>
                     <button class="filter-pill" id="filter-btn-vocab-learned" onclick="App.setFilter('vocab', 'learned')">
                         <i class="fa-solid fa-check"></i> Learned (<span id="count-vocab-learned">0</span>)
+                    </button>
+                    <button class="filter-pill" id="filter-btn-vocab-all" onclick="App.setFilter('vocab', 'all')">
+                        All (<span id="count-vocab-all">0</span>)
                     </button>
                 </div>
                 <div class="learning-progress-pill" title="Learned percentage for this level">
@@ -168,14 +168,14 @@
                     <input type="text" id="kanji-search" placeholder="Search kanji by character, reading, or meaning...">
                 </div>
                 <div class="filter-pill-group">
-                    <button class="filter-pill active" id="filter-btn-kanji-all" onclick="App.setFilter('kanji', 'all')">
-                        All (<span id="count-kanji-all">0</span>)
-                    </button>
-                    <button class="filter-pill" id="filter-btn-kanji-unlearned" onclick="App.setFilter('kanji', 'unlearned')">
+                    <button class="filter-pill active" id="filter-btn-kanji-unlearned" onclick="App.setFilter('kanji', 'unlearned')">
                         To Learn (<span id="count-kanji-unlearned">0</span>)
                     </button>
                     <button class="filter-pill" id="filter-btn-kanji-learned" onclick="App.setFilter('kanji', 'learned')">
                         <i class="fa-solid fa-check"></i> Learned (<span id="count-kanji-learned">0</span>)
+                    </button>
+                    <button class="filter-pill" id="filter-btn-kanji-all" onclick="App.setFilter('kanji', 'all')">
+                        All (<span id="count-kanji-all">0</span>)
                     </button>
                 </div>
                 <div class="learning-progress-pill" title="Learned percentage for this level">
@@ -211,14 +211,14 @@
                     <input type="text" id="grammar-search" placeholder="Search grammar by pattern, structure, or meaning...">
                 </div>
                 <div class="filter-pill-group">
-                    <button class="filter-pill active" id="filter-btn-grammar-all" onclick="App.setFilter('grammar', 'all')">
-                        All (<span id="count-grammar-all">0</span>)
-                    </button>
-                    <button class="filter-pill" id="filter-btn-grammar-unlearned" onclick="App.setFilter('grammar', 'unlearned')">
+                    <button class="filter-pill active" id="filter-btn-grammar-unlearned" onclick="App.setFilter('grammar', 'unlearned')">
                         To Learn (<span id="count-grammar-unlearned">0</span>)
                     </button>
                     <button class="filter-pill" id="filter-btn-grammar-learned" onclick="App.setFilter('grammar', 'learned')">
                         <i class="fa-solid fa-check"></i> Learned (<span id="count-grammar-learned">0</span>)
+                    </button>
+                    <button class="filter-pill" id="filter-btn-grammar-all" onclick="App.setFilter('grammar', 'all')">
+                        All (<span id="count-grammar-all">0</span>)
                     </button>
                 </div>
                 <div class="learning-progress-pill" title="Learned percentage for this level">
@@ -251,6 +251,20 @@
             <div class="games-hub-header">
                 <h2><i class="fa-solid fa-gamepad"></i> Interactive JLPT Challenge Arena</h2>
                 <p>Test your recall, choose the correct answers, earn combos, and level up!</p>
+                <div class="quiz-pool-selector" id="quiz-pool-selector">
+                    <span class="quiz-pool-label"><i class="fa-solid fa-filter"></i> Question Source:</span>
+                    <div class="filter-pill-group">
+                        <button class="filter-pill active" id="quiz-pool-unlearned" onclick="Games.setPool('unlearned')">
+                            <i class="fa-solid fa-book-open"></i> To Learn (Default)
+                        </button>
+                        <button class="filter-pill" id="quiz-pool-learned" onclick="Games.setPool('learned')">
+                            <i class="fa-solid fa-circle-check"></i> Learned Section
+                        </button>
+                        <button class="filter-pill" id="quiz-pool-all" onclick="Games.setPool('all')">
+                            All Items
+                        </button>
+                    </div>
+                </div>
             </div>
 
             <!-- Game Selectors -->

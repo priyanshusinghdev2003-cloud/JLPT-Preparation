@@ -12,10 +12,24 @@ const Games = (() => {
     let correctCount = 0;
     let currentMode = "vocab_w2m";
     let isAnswered = false;
+    let quizPool = "unlearned"; // 'unlearned' (default), 'learned', 'all'
+
+    function setPool(pool) {
+        quizPool = pool;
+        document.querySelectorAll("#quiz-pool-selector .filter-pill").forEach(btn => btn.classList.remove("active"));
+        document.getElementById(`quiz-pool-${pool}`)?.classList.add("active");
+    }
 
     async function launch(mode) {
         currentMode = mode;
         const level = App.currentLevel;
+        const itemType = mode.startsWith("vocab") ? "vocab" : mode;
+        const learnedIds = App.getLearnedIds(itemType);
+
+        if (quizPool === "learned" && learnedIds.length === 0) {
+            App.showToast(`No learned ${itemType} items yet! Mark some as Learned first.`, "info");
+            return;
+        }
 
         try {
             let url = "";
@@ -29,9 +43,23 @@ const Games = (() => {
                 url = `/api/quiz/grammar?level=${level}&count=10`;
             }
 
-            const res = await fetch(url);
-            const data = await res.json();
+            if (quizPool === "learned") {
+                url += `&include_ids=${learnedIds.join(",")}`;
+            } else if (quizPool === "unlearned" && learnedIds.length > 0) {
+                url += `&exclude_ids=${learnedIds.join(",")}`;
+            }
 
+            let res = await fetch(url);
+            let data = await res.json();
+
+            if ((!data || data.length === 0) && quizPool === "learned") {
+                App.showToast(`No learned ${itemType} items found in level ${level}.`, "info");
+                return;
+            }
+            if ((!data || data.length === 0) && quizPool === "unlearned" && learnedIds.length > 0) {
+                App.showToast(`All ${itemType} items in ${level} are marked Learned! Switch to "Learned Section" or "All Items" to review.`, "info");
+                return;
+            }
             if (!data || data.length === 0) {
                 App.showToast(`Not enough items in level ${level} to generate a quiz yet. Add more items!`, "error");
                 return;
@@ -135,11 +163,11 @@ const Games = (() => {
             correctCount++;
 
             feedbackText.innerHTML = `
-                <span style="color: #065f46; font-size: 1.05rem;">
+                <span class="feedback-correct-msg">
                     <i class="fa-solid fa-circle-check"></i> <strong>正解 (Correct!)</strong> +${pointsEarned} pts
-                    ${streak >= 3 ? ` <span style="color: #ea580c;">🔥 ${streak}x Combo!</span>` : ''}
+                    ${streak >= 3 ? ` <span class="feedback-combo">🔥 ${streak}x Combo!</span>` : ''}
                 </span>
-                <br><small style="color: #475569;">${q.explanation || ''}</small>
+                <br><small class="feedback-explain-msg">${q.explanation || ''}</small>
             `;
         } else {
             App.playSound("wrong");
@@ -147,10 +175,10 @@ const Games = (() => {
             streak = 0;
 
             feedbackText.innerHTML = `
-                <span style="color: #991b1b; font-size: 1.05rem;">
+                <span class="feedback-wrong-msg">
                     <i class="fa-solid fa-circle-xmark"></i> <strong>残念 (Incorrect)</strong>
                 </span>
-                <br><small style="color: #475569;">${q.explanation || `Correct: ${q.correct_option}`}</small>
+                <br><small class="feedback-explain-msg">${q.explanation || `Correct: ${q.correct_option}`}</small>
             `;
         }
 
@@ -230,6 +258,7 @@ const Games = (() => {
 
     return {
         launch,
+        setPool,
         handleSelectOption,
         nextQuestion,
         replayCurrentGame,

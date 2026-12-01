@@ -2,6 +2,7 @@ import unittest
 import json
 from app import app
 import database as db
+from seed_data import SEED_GRAMMAR
 
 class JapaneseStudyAppTests(unittest.TestCase):
     def setUp(self):
@@ -67,6 +68,35 @@ class JapaneseStudyAppTests(unittest.TestCase):
         grammar = json.loads(response.data)
         self.assertTrue(len(grammar) >= 1)
         self.assertTrue(len(grammar[0]["sentences"]) >= 2)
+
+    def test_existing_database_receives_n4_grammar_seed(self):
+        db.init_db()
+        response = self.client.get('/api/grammar?level=N4')
+        self.assertEqual(response.status_code, 200)
+        grammar = json.loads(response.data)
+        titles = {item["title"] for item in grammar}
+        self.assertTrue({item["title"] for item in SEED_GRAMMAR["N4"]}.issubset(titles))
+        self.assertEqual(len(titles), len(grammar))
+        self.assertTrue(all(
+            item["structure"]
+            and 2 <= len(item["sentences"]) <= 3
+            and all(sentence.get("japanese") and sentence.get("english") for sentence in item["sentences"])
+            for item in grammar
+        ))
+
+    def test_quiz_item_filters(self):
+        response = self.client.get('/api/vocab?level=N5')
+        items = json.loads(response.data)
+        self.assertGreaterEqual(len(items), 2)
+        first_id = items[0]["id"]
+
+        learned = self.client.get(f'/api/quiz/vocab?level=N5&include_ids={first_id}')
+        self.assertEqual(learned.status_code, 200)
+        self.assertEqual([item["id"] for item in json.loads(learned.data)], [first_id])
+
+        remaining = self.client.get(f'/api/quiz/vocab?level=N5&exclude_ids={first_id}')
+        self.assertEqual(remaining.status_code, 200)
+        self.assertNotIn(first_id, [item["id"] for item in json.loads(remaining.data)])
 
     def test_speaking_endpoints(self):
         response = self.client.get('/api/speaking?level=N5')
