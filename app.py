@@ -2,6 +2,7 @@ import os
 import re
 import secrets
 import unicodedata
+from datetime import date, datetime, timedelta, timezone
 from flask import Flask, render_template, request, jsonify, session, redirect
 from dotenv import load_dotenv
 from pymongo.errors import PyMongoError
@@ -9,6 +10,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 import account_store
 import ai_service
 import database as db
+import youtube_service
 
 load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
 
@@ -392,6 +394,309 @@ def speaking_ai_refresh():
         return jsonify({"data": generated, "used_today": True})
     except (RuntimeError, PyMongoError) as exc:
         return jsonify({"error": str(exc)}), 503
+
+
+READING_TIMER_MINUTES = {
+    "N5": 5,
+    "N4": 6,
+    "N3": 7,
+    "N2": 8,
+    "N1": 9
+}
+
+
+@app.route("/api/reading/generate", methods=["POST"])
+def generate_reading_assessment():
+    try:
+        user = _session_user()
+        if not user:
+            return jsonify({"error": "Sign in to use reading practice.", "code": "login_required"}), 401
+        if not _can_use_pro_features(user):
+            return jsonify({
+                "error": "AI reading practice is available to Pro accounts only.",
+                "code": "pro_required"
+            }), 403
+
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({"error": "A JSON object is required."}), 400
+        level_code = data.get("level")
+        if not isinstance(level_code, str) or not level_code.strip():
+            return jsonify({"error": "Choose a JLPT level."}), 400
+        level = db.get_level_by_code(level_code.strip())
+        if not level:
+            return jsonify({"error": f"Level {level_code} not found."}), 404
+
+        try:
+            generated = ai_service.generate_study_data("reading", {"level": level["code"]})
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except ai_service.AIServiceError as exc:
+            return jsonify({"error": str(exc)}), 502
+
+        timer_seconds = READING_TIMER_MINUTES.get(level["code"].upper(), 5) * 60
+        quiz_id = account_store.create_reading_assessment(
+            str(user["_id"]), level["code"], generated, timer_seconds
+        )
+        return jsonify({
+            "quiz_id": quiz_id,
+            "level": level["code"],
+            "title": generated["title"],
+            "passage": generated["passage"],
+            "questions": [
+                {"question": item["question"], "options": item["options"]}
+                for item in generated["questions"]
+            ],
+            "timer_seconds": timer_seconds
+        }), 201
+    except (RuntimeError, PyMongoError) as exc:
+        return jsonify({"error": str(exc)}), 503
+
+
+@app.route("/api/reading/start", methods=["POST"])
+def start_reading_assessment():
+    try:
+        user = _session_user()
+        if not user:
+            return jsonify({"error": "Sign in to use reading practice.", "code": "login_required"}), 401
+        if not _can_use_pro_features(user):
+            return jsonify({
+                "error": "AI reading practice is available to Pro accounts only.",
+                "code": "pro_required"
+            }), 403
+
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not isinstance(data.get("quiz_id"), str):
+            return jsonify({"error": "A valid reading test is required."}), 400
+        assessment = account_store.start_reading_assessment(
+            str(user["_id"]), data["quiz_id"]
+        )
+        if not assessment:
+            return jsonify({"error": "This test has expired or has already started."}), 409
+        started_at = assessment["started_at"]
+        if started_at.tzinfo is None:
+            started_at = started_at.replace(tzinfo=timezone.utc)
+        return jsonify({
+            "timer_seconds": assessment["timer_seconds"],
+            "started_at": started_at.isoformat()
+        })
+    except (RuntimeError, PyMongoError) as exc:
+        return jsonify({"error": str(exc)}), 503
+
+
+def _parse_practice_date(value):
+    today = datetime.now(timezone.utc).date()
+    if value is None:
+        return today
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        return None
+    try:
+        activity_date = date.fromisoformat(value)
+    except ValueError:
+        return None
+    if abs((activity_date - today).days) > 1:
+        return None
+    return activity_date
+
+
+@app.route("/api/practice/streaks")
+def practice_streaks():
+    try:
+        user = _session_user()
+        if not user:
+            return jsonify({"error": "Sign in to view your practice streaks."}), 401
+        activity_date = _parse_practice_date(request.args.get("date"))
+        if activity_date is None:
+            return jsonify({"error": "A valid local date is required."}), 400
+        user_id = str(user["_id"])
+        return jsonify({
+            activity: account_store.get_practice_streak(user_id, activity, activity_date)
+            for activity in ("reading", "speaking")
+        })
+    except (RuntimeError, PyMongoError) as exc:
+        return jsonify({"error": str(exc)}), 503
+
+
+@app.route("/api/practice/streaks/speaking", methods=["POST"])
+def record_speaking_streak():
+    try:
+        user = _session_user()
+        if not user:
+            return jsonify({"error": "Sign in to save your speaking streak."}), 401
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({"error": "A JSON object is required."}), 400
+        activity_date = _parse_practice_date(data.get("date"))
+        if activity_date is None:
+            return jsonify({"error": "A valid local date is required."}), 400
+        streak = account_store.record_practice_activity(
+            str(user["_id"]), "speaking", activity_date
+        )
+        return jsonify({"streak": streak})
+    except (RuntimeError, PyMongoError) as exc:
+        return jsonify({"error": str(exc)}), 503
+
+
+@app.route("/api/reading/submit", methods=["POST"])
+def submit_reading_assessment():
+    try:
+        user = _session_user()
+        if not user:
+            return jsonify({"error": "Sign in to use reading practice.", "code": "login_required"}), 401
+        if not _can_use_pro_features(user):
+            return jsonify({
+                "error": "AI reading practice is available to Pro accounts only.",
+                "code": "pro_required"
+            }), 403
+
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({"error": "A JSON object is required."}), 400
+        quiz_id = data.get("quiz_id")
+        answers = data.get("answers")
+        activity_date = _parse_practice_date(data.get("date"))
+        if (
+            not isinstance(quiz_id, str)
+            or not isinstance(answers, list)
+            or len(answers) != 8
+            or any(
+                answer is not None
+                and (
+                    not isinstance(answer, int)
+                    or isinstance(answer, bool)
+                    or not 0 <= answer < 4
+                )
+                for answer in answers
+            )
+            or activity_date is None
+        ):
+            return jsonify({"error": "A valid test ID, eight answers, and local date are required."}), 400
+
+        assessment = account_store.consume_reading_assessment(
+            str(user["_id"]), quiz_id
+        )
+        if not assessment:
+            return jsonify({"error": "This test is not active or has already been submitted."}), 409
+
+        started_at = assessment["started_at"]
+        if started_at.tzinfo is None:
+            started_at = started_at.replace(tzinfo=timezone.utc)
+        elapsed = (datetime.now(timezone.utc) - started_at).total_seconds()
+        timed_out = elapsed >= assessment["timer_seconds"]
+        submitted_answers = [None] * 8 if elapsed > assessment["timer_seconds"] + 5 else answers
+        review = []
+        score = 0
+        for item, answer in zip(assessment["questions"], submitted_answers):
+            correct_index = item["answer_index"]
+            correct = answer == correct_index
+            score += int(correct)
+            review.append({
+                "question": item["question"],
+                "options": item["options"],
+                "selected_index": answer,
+                "correct_index": correct_index,
+                "correct": correct,
+                "explanation": item["explanation"]
+            })
+
+        streak = account_store.record_practice_activity(
+            str(user["_id"]), "reading", activity_date
+        )
+        return jsonify({
+            "score": score,
+            "total": 8,
+            "passed": score >= 5,
+            "timed_out": timed_out,
+            "review": review,
+            "streak": streak
+        })
+    except (RuntimeError, PyMongoError) as exc:
+        return jsonify({"error": str(exc)}), 503
+
+
+def _youtube_oauth_result(result, status=200):
+    return render_template("youtube_oauth_result.html", result=result), status
+
+
+@app.route("/api/youtube/oauth/start")
+def start_youtube_oauth():
+    try:
+        video_id = youtube_service.extract_video_id(request.args.get("url", ""))
+    except ValueError as exc:
+        return _youtube_oauth_result({"error": str(exc)}, 400)
+
+    client_id = os.environ.get("YOUTUBE_OAUTH_CLIENT_ID")
+    client_secret = os.environ.get("YOUTUBE_OAUTH_CLIENT_SECRET")
+    redirect_uri = os.environ.get("YOUTUBE_OAUTH_REDIRECT_URI")
+    if not client_id or not client_secret or not redirect_uri:
+        return _youtube_oauth_result({
+            "error": (
+                "YouTube import is not configured. Set "
+                "YOUTUBE_OAUTH_CLIENT_ID, YOUTUBE_OAUTH_CLIENT_SECRET, and "
+                "YOUTUBE_OAUTH_REDIRECT_URI."
+            )
+        }, 503)
+
+    state = secrets.token_urlsafe(32)
+    session["youtube_caption_oauth"] = {"state": state, "video_id": video_id}
+    return redirect(youtube_service.build_authorization_url(
+        client_id, redirect_uri, state
+    ))
+
+
+@app.route("/api/youtube/oauth/callback")
+def youtube_oauth_callback():
+    pending = session.pop("youtube_caption_oauth", None)
+    state = request.args.get("state", "")
+    if (
+        not isinstance(pending, dict)
+        or not isinstance(pending.get("state"), str)
+        or not secrets.compare_digest(pending["state"], state)
+    ):
+        return _youtube_oauth_result({
+            "error": "YouTube authorization expired. Please import the video again."
+        }, 400)
+
+    provider_error = request.args.get("error")
+    if provider_error:
+        return _youtube_oauth_result({
+            "error": request.args.get("error_description")
+            or "YouTube authorization was not completed."
+        }, 400)
+
+    code = request.args.get("code")
+    if not code:
+        return _youtube_oauth_result({
+            "error": "Google did not return an authorization code."
+        }, 400)
+
+    try:
+        access_token = youtube_service.exchange_authorization_code(
+            code,
+            os.environ.get("YOUTUBE_OAUTH_CLIENT_ID", ""),
+            os.environ.get("YOUTUBE_OAUTH_CLIENT_SECRET", ""),
+            os.environ.get("YOUTUBE_OAUTH_REDIRECT_URI", "")
+        )
+        captions = youtube_service.fetch_japanese_transcript(
+            pending["video_id"], access_token
+        )
+        return _youtube_oauth_result({
+            "video_id": pending["video_id"],
+            "captions": captions
+        })
+    except youtube_service.YouTubeServiceError as exc:
+        return _youtube_oauth_result({"error": str(exc)}, 502)
+
+
+@app.route("/api/video/jisho")
+def video_jisho_lookup():
+    word = request.args.get("word", "").strip()
+    try:
+        return jsonify({"entries": youtube_service.lookup_jisho_word(word)})
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except youtube_service.YouTubeServiceError as exc:
+        return jsonify({"error": str(exc)}), 502
 
 
 # --- API Endpoints ---

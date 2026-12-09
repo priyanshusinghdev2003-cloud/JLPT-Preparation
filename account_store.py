@@ -1,5 +1,5 @@
 import os
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from bson import ObjectId
 from pymongo import MongoClient, ReturnDocument
@@ -27,6 +27,11 @@ def get_database():
             _database[collection_name].create_index(
                 [("user_id", 1), ("level_code", 1), ("created_at", -1)]
             )
+        _database.reading_assessments.create_index("expires_at", expireAfterSeconds=0)
+        _database.practice_streak_weeks.create_index(
+            [("user_id", 1), ("activity", 1), ("week_start", 1)],
+            unique=True
+        )
     return _database
 
 
@@ -127,6 +132,124 @@ def save_speaking_refresh(user_id, lesson_id, level, generated_data):
     )
     if result.matched_count != 1:
         raise RuntimeError("Could not save the speaking refresh for today.")
+
+
+def create_reading_assessment(user_id, level, assessment, timer_seconds):
+    now = datetime.now(timezone.utc)
+    document = {
+        "user_id": user_id,
+        "level": level,
+        "title": assessment["title"],
+        "passage": assessment["passage"],
+        "questions": assessment["questions"],
+        "timer_seconds": timer_seconds,
+        "created_at": now,
+        "expires_at": now + timedelta(hours=2),
+        "started_at": None,
+        "submitted": False
+    }
+    result = get_database().reading_assessments.insert_one(document)
+    return str(result.inserted_id)
+
+
+def start_reading_assessment(user_id, assessment_id):
+    if not ObjectId.is_valid(assessment_id):
+        return None
+    now = datetime.now(timezone.utc)
+    return get_database().reading_assessments.find_one_and_update(
+        {
+            "_id": ObjectId(assessment_id),
+            "user_id": user_id,
+            "started_at": None,
+            "submitted": False,
+            "expires_at": {"$gt": now}
+        },
+        {"$set": {"started_at": now}},
+        return_document=ReturnDocument.AFTER,
+        projection={"timer_seconds": 1, "started_at": 1}
+    )
+
+
+def consume_reading_assessment(user_id, assessment_id):
+    if not ObjectId.is_valid(assessment_id):
+        return None
+    now = datetime.now(timezone.utc)
+    return get_database().reading_assessments.find_one_and_update(
+        {
+            "_id": ObjectId(assessment_id),
+            "user_id": user_id,
+            "started_at": {"$ne": None},
+            "submitted": False,
+            "expires_at": {"$gt": now}
+        },
+        {"$set": {"submitted": True, "submitted_at": now}},
+        return_document=ReturnDocument.BEFORE
+    )
+
+
+def record_practice_activity(user_id, activity, activity_date):
+    if activity not in ("reading", "speaking"):
+        raise ValueError("Unsupported practice activity.")
+    if not isinstance(activity_date, date):
+        raise ValueError("A valid activity date is required.")
+
+    week_start = activity_date - timedelta(days=activity_date.weekday())
+    collection = get_database().practice_streak_weeks
+    query = {
+        "user_id": user_id,
+        "activity": activity,
+        "week_start": week_start.isoformat()
+    }
+    now = datetime.now(timezone.utc)
+    collection.update_one(
+        query,
+        {
+            "$addToSet": {"days_completed": activity_date.weekday()},
+            "$setOnInsert": {"created_at": now, "week_complete": False},
+            "$set": {"updated_at": now}
+        },
+        upsert=True
+    )
+    week = collection.find_one(query, {"days_completed": 1})
+    if week and len(week.get("days_completed", [])) == 7:
+        collection.update_one(query, {"$set": {"week_complete": True}})
+    return get_practice_streak(user_id, activity, activity_date)
+
+
+def get_practice_streak(user_id, activity, activity_date):
+    if activity not in ("reading", "speaking"):
+        raise ValueError("Unsupported practice activity.")
+    if not isinstance(activity_date, date):
+        raise ValueError("A valid activity date is required.")
+
+    week_start = activity_date - timedelta(days=activity_date.weekday())
+    collection = get_database().practice_streak_weeks
+    query = {"user_id": user_id, "activity": activity}
+    current_week = collection.find_one(
+        {**query, "week_start": week_start.isoformat()},
+        {"days_completed": 1, "week_complete": 1}
+    ) or {}
+    completed_weeks = {
+        item["week_start"]
+        for item in collection.find(
+            {**query, "week_complete": True, "week_start": {"$lte": week_start.isoformat()}},
+            {"week_start": 1}
+        )
+    }
+    streak_week = week_start if current_week.get("week_complete") else week_start - timedelta(days=7)
+    streak_weeks = 0
+    while streak_week.isoformat() in completed_weeks:
+        streak_weeks += 1
+        streak_week -= timedelta(days=7)
+
+    days_completed = sorted(set(current_week.get("days_completed", [])))
+    return {
+        "activity": activity,
+        "week_start": week_start.isoformat(),
+        "days_completed": days_completed,
+        "week_complete": bool(current_week.get("week_complete")),
+        "streak_weeks": streak_weeks
+    }
 
 
 def _private_collection(kind):

@@ -1,9 +1,14 @@
 import unittest
 import json
+from datetime import date, datetime, timedelta, timezone
+from io import BytesIO
+from urllib.error import HTTPError
 from unittest.mock import MagicMock, patch
 from app import app
+import account_store
 import ai_service
 import database as db
+import youtube_service
 from seed_data import SEED_GRAMMAR
 
 class JapaneseStudyAppTests(unittest.TestCase):
@@ -188,6 +193,156 @@ class JapaneseStudyAppTests(unittest.TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertEqual(json.loads(response.data)["code"], "pro_required")
 
+    @patch("app._session_user", return_value={"_id": "free-user", "is_pro": False})
+    def test_reading_generation_requires_pro_account(self, _mock_user):
+        response = self.client.post("/api/reading/generate", json={"level": "N5"})
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(json.loads(response.data)["code"], "pro_required")
+
+    @patch("app.ai_service.generate_study_data", side_effect=ai_service.AIServiceError(
+        "Gemini request failed (HTTP 429): Quota exceeded."
+    ))
+    @patch("app.db.get_level_by_code", return_value={"code": "N4"})
+    @patch("app._session_user", return_value={"_id": "pro-user", "is_pro": True})
+    def test_reading_generation_surfaces_gemini_error(self, _mock_user, _mock_level, _mock_generate):
+        response = self.client.post("/api/reading/generate", json={"level": "N4"})
+
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(
+            json.loads(response.data)["error"],
+            "Gemini request failed (HTTP 429): Quota exceeded."
+        )
+
+    @patch("app.account_store.create_reading_assessment", return_value="quiz-id")
+    @patch("app.ai_service.generate_study_data")
+    @patch("app.db.get_level_by_code", return_value={"code": "N2"})
+    @patch("app._session_user", return_value={"_id": "pro-user", "is_pro": True})
+    def test_reading_generation_hides_answers_and_uses_level_timer(
+        self, _mock_user, _mock_level, mock_generate, mock_save
+    ):
+        questions = [
+            {
+                "question": f"質問 {index + 1}",
+                "options": ["選択肢一", "選択肢二", "選択肢三", "選択肢四"],
+                "answer_index": 2,
+                "explanation": "本文に書いてあります。"
+            }
+            for index in range(8)
+        ]
+        mock_generate.return_value = {
+            "title": "町の生活",
+            "passage": "日本語の文章です。" * 50,
+            "questions": questions
+        }
+
+        response = self.client.post("/api/reading/generate", json={"level": "N2"})
+
+        self.assertEqual(response.status_code, 201)
+        result = json.loads(response.data)
+        self.assertEqual(result["timer_seconds"], 8 * 60)
+        self.assertEqual(len(result["questions"]), 8)
+        self.assertNotIn("answer_index", result["questions"][0])
+        mock_generate.assert_called_once_with("reading", {"level": "N2"})
+        mock_save.assert_called_once_with("pro-user", "N2", mock_generate.return_value, 8 * 60)
+        self.assertEqual(mock_save.call_args.args[2]["questions"][0]["answer_index"], 2)
+
+    @patch("app.account_store.start_reading_assessment")
+    @patch("app._session_user", return_value={"_id": "pro-user", "is_pro": True})
+    def test_reading_test_starts_timer_only_after_start_request(self, _mock_user, mock_start):
+        started_at = datetime.now(timezone.utc)
+        mock_start.return_value = {"timer_seconds": 300, "started_at": started_at}
+
+        response = self.client.post("/api/reading/start", json={"quiz_id": "quiz-id"})
+
+        self.assertEqual(response.status_code, 200)
+        result = json.loads(response.data)
+        self.assertEqual(result["timer_seconds"], 300)
+        self.assertEqual(result["started_at"], started_at.isoformat())
+        mock_start.assert_called_once_with("pro-user", "quiz-id")
+
+    @patch("app.account_store.record_practice_activity")
+    @patch("app.account_store.consume_reading_assessment")
+    @patch("app._session_user", return_value={"_id": "pro-user", "is_pro": True})
+    def test_failed_reading_attempt_still_records_streak(self, _mock_user, mock_consume, mock_record):
+        mock_consume.return_value = {
+            "started_at": datetime.now(timezone.utc),
+            "timer_seconds": 300,
+            "questions": [
+                {
+                    "question": f"質問 {index + 1}",
+                    "options": ["選択肢一", "選択肢二", "選択肢三", "選択肢四"],
+                    "answer_index": 1,
+                    "explanation": "本文に書いてあります。"
+                }
+                for index in range(8)
+            ]
+        }
+        mock_record.return_value = {
+            "activity": "reading",
+            "days_completed": [0],
+            "week_complete": False,
+            "streak_weeks": 0
+        }
+
+        response = self.client.post(
+            "/api/reading/submit",
+            json={"quiz_id": "quiz-id", "answers": [0] * 8, "date": "2026-12-09"}
+        )
+
+        self.assertEqual(response.status_code, 200)
+        result = json.loads(response.data)
+        self.assertEqual(result["score"], 0)
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["streak"]["days_completed"], [0])
+        mock_record.assert_called_once()
+
+    @patch("app.account_store.record_practice_activity")
+    @patch("app._session_user", return_value={"_id": "study-user", "is_pro": False})
+    def test_speaking_attempt_records_streak(self, _mock_user, mock_record):
+        mock_record.return_value = {
+            "activity": "speaking",
+            "days_completed": [2],
+            "week_complete": False,
+            "streak_weeks": 0
+        }
+
+        response = self.client.post(
+            "/api/practice/streaks/speaking",
+            json={"date": "2026-12-09"}
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.data)["streak"]["days_completed"], [2])
+        mock_record.assert_called_once()
+
+    @patch("account_store.get_database")
+    def test_recording_seventh_practice_day_completes_the_week(self, mock_get_database):
+        collection = MagicMock()
+        mock_get_database.return_value.practice_streak_weeks = collection
+        today = date.today()
+        week_start = today - timedelta(days=today.weekday())
+        complete_week = {"days_completed": list(range(7)), "week_complete": True}
+        collection.find_one.side_effect = [
+            {"days_completed": list(range(7))},
+            complete_week
+        ]
+        collection.find.return_value = [{"week_start": week_start.isoformat()}]
+
+        streak = account_store.record_practice_activity(
+            "user-1", "reading", week_start + timedelta(days=6)
+        )
+
+        self.assertEqual(streak["streak_weeks"], 1)
+        self.assertTrue(streak["week_complete"])
+        collection.update_one.assert_any_call(
+            {
+                "user_id": "user-1",
+                "activity": "reading",
+                "week_start": week_start.isoformat()
+            },
+            {"$set": {"week_complete": True}}
+        )
+
     def test_kanji_ai_result_allows_missing_kunyomi(self):
         result = {
             "onyomi": "チュウ",
@@ -240,6 +395,188 @@ class JapaneseStudyAppTests(unittest.TestCase):
         result["furigana"][1]["text"] = "ます。"
         with self.assertRaises(ai_service.AIServiceError):
             ai_service._validate_result("speaking", result)
+
+    def test_reading_ai_result_requires_eight_valid_questions(self):
+        prompt = ai_service._prompt_for("reading", {"level": "N4"})
+        self.assertIn("answer_index", prompt)
+        self.assertIn("same response", prompt)
+
+        result = {
+            "title": "町の生活",
+            "passage": "日本語の文章です。" * 50,
+            "questions": [
+                {
+                    "question": f"質問 {index + 1}",
+                    "options": ["選択肢一", "選択肢二", "選択肢三", "選択肢四"],
+                    "answer_index": 1,
+                    "explanation": "本文に書いてあります。"
+                }
+                for index in range(8)
+            ]
+        }
+
+        validated = ai_service._validate_result("reading", result)
+        self.assertEqual(len(validated["questions"]), 8)
+
+        result["questions"][0]["answer_index"] = 4
+        with self.assertRaises(ai_service.AIServiceError):
+            ai_service._validate_result("reading", result)
+
+    def test_extract_youtube_video_id_accepts_supported_links_only(self):
+        self.assertEqual(
+            youtube_service.extract_video_id("https://www.youtube.com/watch?v=abcdefghijk"),
+            "abcdefghijk"
+        )
+        self.assertEqual(
+            youtube_service.extract_video_id("https://youtu.be/abcdefghijk"),
+            "abcdefghijk"
+        )
+        with self.assertRaises(ValueError):
+            youtube_service.extract_video_id("https://youtube.com.example.org/watch?v=abcdefghijk")
+
+    @patch("youtube_service.urlopen")
+    def test_video_transcript_import_adds_furigana_to_japanese_captions(self, mock_urlopen):
+        tracks = {
+            "items": [{
+                "id": "japanese-caption",
+                "snippet": {"language": "ja", "status": "serving"}
+            }]
+        }
+        vtt = (
+            "WEBVTT\n\n"
+            "00:00:00.000 --> 00:00:02.500\n"
+            "日本語を勉強します。\n\n"
+        )
+        mock_urlopen.side_effect = [
+            BytesIO(json.dumps(tracks).encode("utf-8")),
+            BytesIO(vtt.encode("utf-8"))
+        ]
+
+        captions = youtube_service.fetch_japanese_transcript("abcdefghijk", "test-token")
+
+        self.assertEqual(captions[0]["text"], "日本語を勉強します。")
+        japanese = next(token for token in captions[0]["tokens"] if token["text"] == "日本語")
+        self.assertEqual(japanese["reading"], "にほんご")
+        self.assertEqual(mock_urlopen.call_count, 2)
+
+    @patch("youtube_service.urlopen")
+    def test_video_transcript_import_reports_missing_japanese_captions(self, mock_urlopen):
+        mock_urlopen.return_value = BytesIO(json.dumps({
+            "items": [{
+                "id": "english-caption",
+                "snippet": {"language": "en", "status": "serving"}
+            }]
+        }).encode("utf-8"))
+
+        with self.assertRaisesRegex(
+            youtube_service.TranscriptNotFoundError,
+            "Japanese transcript not found"
+        ):
+            youtube_service.fetch_japanese_transcript("abcdefghijk", "test-token")
+
+    @patch("youtube_service.urlopen")
+    def test_jisho_lookup_includes_meaning_and_jlpt_level(self, mock_urlopen):
+        mock_urlopen.return_value = BytesIO(json.dumps({
+            "meta": {"status": 200},
+            "data": [{
+                "slug": "練習",
+                "jlpt": ["jlpt-n3"],
+                "japanese": [{"word": "練習", "reading": "れんしゅう"}],
+                "senses": [{"english_definitions": ["practice", "training"]}]
+            }]
+        }).encode("utf-8"))
+
+        entries = youtube_service.lookup_jisho_word("練習")
+
+        self.assertEqual(entries[0]["reading"], "れんしゅう")
+        self.assertEqual(entries[0]["meanings"][0], "practice")
+        self.assertEqual(entries[0]["jlpt_levels"], ["JLPT N3"])
+
+    def test_video_jisho_route_returns_dictionary_entries(self):
+        entry = {
+            "word": "練習",
+            "reading": "れんしゅう",
+            "meanings": ["practice"],
+            "jlpt_levels": ["JLPT N3"],
+            "jisho_url": "https://jisho.org/search/%E7%B7%B4%E7%BF%92"
+        }
+        with patch("app.youtube_service.lookup_jisho_word", return_value=[entry]):
+            response = self.client.get("/api/video/jisho?word=%E7%B7%B4%E7%BF%92")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["entries"], [entry])
+
+    def test_youtube_oauth_start_reports_missing_configuration(self):
+        with patch.dict("os.environ", {
+            "YOUTUBE_OAUTH_CLIENT_ID": "",
+            "YOUTUBE_OAUTH_CLIENT_SECRET": "",
+            "YOUTUBE_OAUTH_REDIRECT_URI": ""
+        }):
+            response = self.client.get(
+                "/api/youtube/oauth/start?url=https%3A%2F%2Fyoutu.be%2Fabcdefghijk"
+            )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertIn(b"YOUTUBE_OAUTH_CLIENT_ID", response.data)
+
+    def test_youtube_oauth_callback_returns_imported_captions_to_popup(self):
+        captions = [{
+            "start": 0.0,
+            "end": 1.0,
+            "text": "日本語",
+            "tokens": [{"text": "日本語", "reading": "にほんご"}]
+        }]
+        with self.client.session_transaction() as browser_session:
+            browser_session["youtube_caption_oauth"] = {
+                "state": "expected-state",
+                "video_id": "abcdefghijk"
+            }
+
+        with patch.dict("os.environ", {
+            "YOUTUBE_OAUTH_CLIENT_ID": "test-client",
+            "YOUTUBE_OAUTH_CLIENT_SECRET": "test-secret",
+            "YOUTUBE_OAUTH_REDIRECT_URI": "http://localhost/callback"
+        }), patch(
+            "app.youtube_service.exchange_authorization_code",
+            return_value="temporary-token"
+        ) as exchange, patch(
+            "app.youtube_service.fetch_japanese_transcript",
+            return_value=captions
+        ) as fetch:
+            response = self.client.get(
+                "/api/youtube/oauth/callback?state=expected-state&code=test-code"
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"jlpt-youtube-import-result", response.data)
+        self.assertIn(b"\\u65e5\\u672c\\u8a9e", response.data)
+        exchange.assert_called_once_with(
+            "test-code",
+            "test-client",
+            "test-secret",
+            "http://localhost/callback"
+        )
+        fetch.assert_called_once_with("abcdefghijk", "temporary-token")
+
+    @patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"})
+    @patch("ai_service.urlopen")
+    def test_gemini_http_error_includes_provider_message(self, mock_urlopen):
+        error_body = json.dumps({
+            "error": {"message": "The provided API key is invalid."}
+        }).encode("utf-8")
+        mock_urlopen.side_effect = HTTPError(
+            "https://example.test/generate",
+            403,
+            "Forbidden",
+            hdrs=None,
+            fp=BytesIO(error_body)
+        )
+
+        with self.assertRaisesRegex(
+            ai_service.AIServiceError,
+            "Gemini request failed \\(HTTP 403\\): The provided API key is invalid"
+        ):
+            ai_service.generate_study_data("reading", {"level": "N4"})
 
     @patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"})
     @patch("ai_service.urlopen")

@@ -7,6 +7,7 @@ const App = (() => {
     // App State
     let currentLevel = "N5";
     let levels = [];
+    const LEVEL_STORAGE_KEY = "jlpt_current_level";
     let vocabList = [];
     let kanjiList = [];
     let grammarList = [];
@@ -212,7 +213,11 @@ const App = (() => {
         if (!container) return;
         const toast = document.createElement("div");
         toast.className = `toast ${type}`;
-        toast.innerHTML = `<i class="fa-solid fa-${type === 'error' ? 'circle-exclamation' : (type === 'success' ? 'circle-check' : 'circle-info')}"></i> <span>${message}</span>`;
+        const icon = document.createElement("i");
+        icon.className = `fa-solid fa-${type === 'error' ? 'circle-exclamation' : (type === 'success' ? 'circle-check' : 'circle-info')}`;
+        const text = document.createElement("span");
+        text.textContent = message;
+        toast.append(icon, " ", text);
         container.appendChild(toast);
         setTimeout(() => {
             toast.style.opacity = '0';
@@ -225,8 +230,18 @@ const App = (() => {
         try {
             const res = await fetch("/api/levels");
             levels = await res.json();
+            const savedLevel = localStorage.getItem(LEVEL_STORAGE_KEY);
+            if (savedLevel && levels.some(level => level.code === savedLevel)) {
+                currentLevel = savedLevel;
+            } else if (!levels.some(level => level.code === currentLevel) && levels.length) {
+                currentLevel = levels[0].code;
+            }
+            if (levels.some(level => level.code === currentLevel)) {
+                localStorage.setItem(LEVEL_STORAGE_KEY, currentLevel);
+            }
             renderLevelPills();
             updateLevelBanner();
+            if (window.ReadingPractice) window.ReadingPractice.onLevelChange(currentLevel);
             loadAllCurrentData();
         } catch (err) {
             console.error("Error loading levels:", err);
@@ -382,8 +397,10 @@ const App = (() => {
 
     function switchLevel(levelCode) {
         currentLevel = levelCode;
+        localStorage.setItem(LEVEL_STORAGE_KEY, currentLevel);
         renderLevelPills();
         updateLevelBanner();
+        if (window.ReadingPractice) window.ReadingPractice.onLevelChange(currentLevel);
         loadAllCurrentData();
     }
 

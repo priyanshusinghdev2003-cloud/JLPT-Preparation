@@ -7,7 +7,7 @@
     <!-- Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Kosugi+Maru&family=M+PLUS+Rounded+1c:wght@400;500;700;800&family=Noto+Sans+JP:wght@400;500;700;900&family=Zen+Maru+Gothic:wght@400;500;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Noto+Sans+JP:wght@400;500;700;900&family=Zen+Maru+Gothic:wght@400;500;700;900&display=swap" rel="stylesheet">
     <!-- Lucide icons / Phosphor / FontAwesome CDN -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
     <!-- html2pdf.js for 1-click PDF download -->
@@ -88,6 +88,10 @@
                     <span>Grammar</span>
                     <span class="tab-badge" id="badge-grammar-count">0</span>
                 </button>
+                <button class="nav-tab" data-tab="reading">
+                    <i class="fa-solid fa-book-open-reader"></i>
+                    <span>Reading Practice</span>
+                </button>
                 <button class="nav-tab nav-tab-highlight" data-tab="games">
                     <i class="fa-solid fa-gamepad"></i>
                     <span>Quizzes & Games</span>
@@ -118,6 +122,65 @@
                     <i class="fa-solid fa-circle-plus"></i> Add to this Level
                 </button>
             </div>
+        </section>
+
+        <section class="video-practice-panel" id="video-practice" aria-labelledby="video-practice-title">
+            <div class="video-practice-heading">
+                <div>
+                    <p class="reading-eyebrow">JAPANESE VIDEO STUDY</p>
+                    <h2 id="video-practice-title"><i class="fa-brands fa-youtube"></i> Learn from your videos</h2>
+                    <p>Import Japanese captions for a video you own, then follow along and look up words as they appear.</p>
+                </div>
+                <span class="video-practice-note">Caption-management permission is required; access tokens are not stored.</span>
+            </div>
+
+            <div class="video-import-form">
+                <label for="youtube-video-url">YouTube video link</label>
+                <div class="video-import-controls">
+                    <input type="url" id="youtube-video-url" placeholder="https://www.youtube.com/watch?v=…" autocomplete="url">
+                    <button class="btn btn-primary" id="btn-import-youtube" type="button">
+                        <i class="fa-solid fa-closed-captioning"></i> Import transcript
+                    </button>
+                </div>
+            </div>
+            <p class="video-import-status" id="video-import-status" role="status" aria-live="polite"></p>
+
+            <div class="video-study-workspace hidden" id="video-study-workspace">
+                <div class="video-study-grid">
+                    <div class="video-study-main">
+                        <div class="video-current-caption" id="video-current-caption" aria-live="polite">
+                            <p class="video-caption-label">Current dialogue · click a word to look it up</p>
+                            <div class="video-caption-text" id="video-caption-text"></div>
+                        </div>
+                        <div class="youtube-player-frame">
+                            <div id="youtube-player"></div>
+                        </div>
+                    </div>
+                    <aside class="video-word-panel" id="video-word-panel" aria-live="polite">
+                        <h3>Word details</h3>
+                        <p id="video-word-message">Click a word in the current caption to see its reading, meaning, and JLPT level.</p>
+                        <div id="video-word-results"></div>
+                    </aside>
+                </div>
+            </div>
+
+            <section class="video-favorites-panel" aria-labelledby="video-favorites-title">
+                <div class="video-favorites-heading">
+                    <div>
+                        <h3 id="video-favorites-title">Favorite video vocabulary</h3>
+                        <p>Saved in this browser.</p>
+                    </div>
+                    <span id="video-favorites-count">0 words</span>
+                </div>
+                <div id="video-favorites-list" class="video-favorites-list">
+                    <p class="video-favorites-empty">No favorite words saved yet.</p>
+                </div>
+            </section>
+            <p class="video-dictionary-attribution">
+                Word readings, definitions, and JLPT tags from
+                <a href="https://jisho.org" target="_blank" rel="noopener noreferrer">Jisho</a>
+                (JMdict).
+            </p>
         </section>
 
         <!-- TAB 1: VOCABULARY -->
@@ -252,7 +315,78 @@
             </div>
         </section>
 
-        <!-- TAB 4: GAMES & QUIZZES -->
+        <!-- TAB 4: TIMED READING PRACTICE -->
+        <section id="tab-reading" class="tab-content">
+            <div class="reading-header">
+                <div>
+                    <p class="reading-eyebrow">JLPT READING COMPREHENSION</p>
+                    <h2><i class="fa-solid fa-book-open-reader"></i> Timed Reading Practice</h2>
+                    <p>Read a level-matched Japanese passage, then answer eight questions before time runs out.</p>
+                </div>
+                <span class="reading-pro-badge"><i class="fa-solid fa-sparkles"></i> AI practice · Pro</span>
+            </div>
+
+            <div class="practice-streak" data-activity="reading"></div>
+
+            <div class="reading-panel reading-intro">
+                <div>
+                    <h3>A fresh reading test for <span id="reading-current-level">N5</span></h3>
+                    <p>The passage and questions appear together when you start. Your time limit scales with your JLPT level. Your streak counts each submitted attempt, whether you pass or fail.</p>
+                </div>
+                <button class="btn btn-primary" id="btn-generate-reading" type="button" onclick="ReadingPractice.generate()">
+                    <i class="fa-solid fa-wand-magic-sparkles"></i> Generate Reading Test
+                </button>
+            </div>
+            <p class="reading-message" id="reading-message" role="status" aria-live="polite"></p>
+
+            <section class="reading-panel hidden" id="reading-ready-card" aria-labelledby="reading-ready-title">
+                <div>
+                    <span class="reading-level-label" id="reading-level-label">JLPT N5</span>
+                    <h3 id="reading-ready-title">Your test is ready</h3>
+                    <p id="reading-ready-details">8 questions · 4 choices each · 5 minutes</p>
+                </div>
+                <button class="btn btn-primary" id="btn-start-reading" type="button" onclick="ReadingPractice.start()">
+                    Start timed test <i class="fa-solid fa-arrow-right"></i>
+                </button>
+            </section>
+
+            <section class="reading-test hidden" id="reading-test-card" aria-label="Timed reading test">
+                <div class="reading-test-toolbar">
+                    <span id="reading-test-level">JLPT N5</span>
+                    <div class="reading-countdown" aria-live="off">
+                        <i class="fa-regular fa-clock"></i>
+                        <span id="reading-timer">05:00</span>
+                        <span>remaining</span>
+                    </div>
+                </div>
+                <article class="reading-passage-card">
+                    <h3 id="reading-passage-title"></h3>
+                    <div class="reading-passage" id="reading-passage"></div>
+                </article>
+                <div class="reading-questions" id="reading-questions"></div>
+                <div class="reading-submit-row">
+                    <span>Unanswered questions count as incorrect.</span>
+                    <button class="btn btn-primary" id="btn-submit-reading" type="button" onclick="ReadingPractice.submit()">
+                        Check answers
+                    </button>
+                </div>
+            </section>
+
+            <section class="reading-panel hidden" id="reading-results" aria-live="polite">
+                <div class="reading-result-summary">
+                    <span class="reading-level-label" id="reading-result-status">Test complete</span>
+                    <h3 id="reading-result-title">Your result</h3>
+                    <p id="reading-result-score"></p>
+                    <p id="reading-result-streak"></p>
+                </div>
+                <div class="reading-review" id="reading-review"></div>
+                <button class="btn btn-primary" id="btn-new-reading" type="button" onclick="ReadingPractice.generate()">
+                    Try another passage
+                </button>
+            </section>
+        </section>
+
+        <!-- TAB 5: GAMES & QUIZZES -->
         <section id="tab-games" class="tab-content">
             <div class="games-hub-header">
                 <h2><i class="fa-solid fa-gamepad"></i> Interactive JLPT Challenge Arena</h2>
@@ -385,7 +519,7 @@
             </div>
         </section>
 
-        <!-- TAB 5: SPEAKING LESSON LAB -->
+        <!-- TAB 6: SPEAKING LESSON LAB -->
         <section id="tab-speaking" class="tab-content">
             <div class="speaking-header">
                 <div>
@@ -404,6 +538,7 @@
                     </button>
                 </div>
             </div>
+            <div class="practice-streak" data-activity="speaking"></div>
 
             <!-- Passage Selector Tabs -->
             <div class="passage-tabs" id="passage-selector-tabs">
@@ -987,6 +1122,9 @@
     <script src="/static/js/app.js"></script>
     <script src="/static/js/games.js"></script>
     <script src="/static/js/speaking.js"></script>
+    <script src="/static/js/streaks.js"></script>
+    <script src="/static/js/reading.js"></script>
+    <script src="/static/js/video_learning.js"></script>
 </body>
 </html>
  

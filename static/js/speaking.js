@@ -374,6 +374,7 @@ const Speaking = (() => {
             });
             const result = await res.json();
             displayEvaluationResult(result, targetText, spokenText);
+            if (window.PracticeStreaks) await window.PracticeStreaks.complete("speaking");
         } catch (err) {
             console.error("Evaluation error:", err);
             App.showToast("Failed to verify speech accuracy", "error");

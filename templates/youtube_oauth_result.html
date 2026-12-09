@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>YouTube video import</title>
+</head>
+<body>
+    <main>
+        <h1>YouTube video import</h1>
+        <p id="youtube-oauth-status" role="status">Returning to the study page…</p>
+    </main>
+    <script>
+        const result = {{ result|tojson }};
+        const status = document.getElementById("youtube-oauth-status");
+        if (window.opener && !window.opener.closed) {
+            window.opener.postMessage(
+                { type: "jlpt-youtube-import-result", result },
+                window.location.origin
+            );
+            status.textContent = result.error || "Transcript imported. You can close this window.";
+            window.setTimeout(() => window.close(), 600);
+        } else {
+            status.textContent = result.error || "Transcript imported. Return to the study page.";
+        }
+    </script>
+</body>
+</html>

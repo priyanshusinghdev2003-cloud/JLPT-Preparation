@@ -80,6 +80,21 @@ def _prompt_for(kind, data):
             f"Topic: {json.dumps(title, ensure_ascii=False)}. "
             f"Existing paragraph to vary: {json.dumps(source, ensure_ascii=False)}"
         )
+    if kind == "reading":
+        return (
+            "Create one original JLPT Japanese reading-comprehension test. Return exactly one JSON object "
+            "with keys title, passage, questions. The passage must be natural Japanese, approximately 550 to "
+            "900 Japanese characters, split into 3 to 5 paragraphs with newline characters. Create exactly "
+            "8 questions in Japanese about information explicitly present in the passage. Each question must "
+            "have keys question, options, answer_index, and explanation. Include the correct answer in this "
+            "same response: answer_index is the zero-based position of the correct option. options must "
+            "contain exactly 4 distinct Japanese strings, with exactly one correct choice. Make distractors "
+            "plausible but clearly incorrect from the passage. Explanations should briefly cite the relevant "
+            "passage detail in Japanese. Do not include markdown or extra keys. "
+            f"Use only vocabulary, kanji, and grammar at JLPT {level.upper()} level or easier; N5 is the easiest "
+            "and N1 is the most advanced. "
+            f"JLPT level: {level.upper()}."
+        )
     raise ValueError("Unsupported AI assist type.")
 
 
@@ -94,7 +109,10 @@ def _validate_result(kind, result):
         for sentence in result["sentences"]:
             if isinstance(sentence, dict) and "english" not in sentence:
                 sentence["english"] = sentence.get("meaning")
-    if kind == "vocab":
+    if kind == "reading":
+        required = ("title", "passage")
+        questions = result.get("questions")
+    elif kind == "vocab":
         required = ("reading", "meaning")
         sentences = result.get("sentences")
         minimum, maximum = 2, 3
@@ -118,6 +136,8 @@ def _validate_result(kind, result):
         "kunyomi": 200,
         "structure": 300,
         "target_text": 2000,
+        "title": 160,
+        "passage": 3000,
         "english_translation": 4000
     }
     if any(
@@ -127,6 +147,33 @@ def _validate_result(kind, result):
         for key in required
     ):
         raise AIServiceError("The AI provider returned incomplete study details.")
+    if kind == "reading":
+        if len(result["passage"]) < 350 or not isinstance(questions, list) or len(questions) != 8:
+            raise AIServiceError("The AI provider returned an invalid reading test.")
+        for item in questions:
+            if not isinstance(item, dict):
+                raise AIServiceError("The AI provider returned an invalid reading question.")
+            prompt = item.get("question")
+            options = item.get("options")
+            answer_index = item.get("answer_index")
+            explanation = item.get("explanation")
+            if (
+                not isinstance(prompt, str)
+                or not prompt.strip()
+                or len(prompt) > 500
+                or not isinstance(options, list)
+                or len(options) != 4
+                or any(not isinstance(option, str) or not option.strip() or len(option) > 300 for option in options)
+                or len(set(options)) != 4
+                or not isinstance(answer_index, int)
+                or isinstance(answer_index, bool)
+                or not 0 <= answer_index < 4
+                or not isinstance(explanation, str)
+                or not explanation.strip()
+                or len(explanation) > 1000
+            ):
+                raise AIServiceError("The AI provider returned an invalid reading question.")
+        return result
     if kind == "kanji":
         for key in ("onyomi", "kunyomi"):
             reading = result.get(key, "")
@@ -206,7 +253,19 @@ def generate_study_data(kind, data):
         with urlopen(request, timeout=30) as response:
             response_data = json.loads(response.read().decode("utf-8"))
     except HTTPError as exc:
-        raise AIServiceError(f"Gemini request failed (HTTP {exc.code}).") from exc
+        try:
+            error_body = exc.read(2048)
+        finally:
+            exc.close()
+        try:
+            error_response = json.loads(error_body.decode("utf-8"))
+            provider_message = error_response.get("error", {}).get("message")
+        except (AttributeError, UnicodeDecodeError, json.JSONDecodeError):
+            provider_message = None
+        message = f"Gemini request failed (HTTP {exc.code})"
+        if isinstance(provider_message, str) and provider_message.strip():
+            message += f": {provider_message.strip()[:300]}"
+        raise AIServiceError(f"{message}.") from exc
     except (URLError, TimeoutError) as exc:
         raise AIServiceError("Could not reach the Gemini AI service.") from exc
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -215,7 +274,8 @@ def generate_study_data(kind, data):
     try:
         text = response_data["candidates"][0]["content"]["parts"][0]["text"]
         result = json.loads(text)
-        print(f"Gemini AI returned: {json.dumps(result, ensure_ascii=False)}")
+        if kind != "reading":
+            print(f"Gemini AI returned: {json.dumps(result, ensure_ascii=False)}")
     except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
         raise AIServiceError("The Gemini AI service did not return valid JSON study data.") from exc
     result = _validate_result(kind, result)
@@ -223,13 +283,17 @@ def generate_study_data(kind, data):
         "vocab": "word",
         "kanji": "character",
         "grammar": "title",
-        "speaking": "title"
+        "speaking": "title",
+        "reading": "level"
     }
     source_field = source_fields[kind]
     source_value = data.get(source_field)
     if isinstance(source_value, str):
         result[source_field] = source_value.strip()
     if kind == "speaking":
+        level = data.get("level", "N5")
+        result["level"] = level.strip().upper() if isinstance(level, str) else "N5"
+    elif kind == "reading":
         level = data.get("level", "N5")
         result["level"] = level.strip().upper() if isinstance(level, str) else "N5"
     return result
