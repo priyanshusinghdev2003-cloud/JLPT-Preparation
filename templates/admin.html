@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Nihongo Dojo administrator dashboard">
+    <title>Admin Dashboard | Nihongo Dojo</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Noto+Sans+JP:wght@400;500;700;900&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <link rel="stylesheet" href="/static/css/admin.css">
+</head>
+<body class="admin-page">
+    <header class="admin-header">
+        <a class="admin-brand" href="/" aria-label="Nihongo Dojo study dashboard">
+            <span class="admin-brand-mark">桜</span>
+            <span>日本語道場<small>NIHONGO DOJO</small></span>
+        </a>
+        <div class="admin-header-actions">
+            <span class="admin-identity"><i class="fa-solid fa-shield-halved"></i> {{ admin_email }}</span>
+            <a class="admin-header-link" href="/">Study dashboard <i class="fa-solid fa-arrow-up-right-from-square"></i></a>
+            <button class="admin-header-link logout-button" id="admin-logout" type="button">Sign out</button>
+        </div>
+    </header>
+
+    <main class="admin-main">
+        <section class="admin-welcome">
+            <div>
+                <p class="admin-eyebrow">ADMINISTRATION <span>·</span> NIHONGO DOJO</p>
+                <h1>Account management</h1>
+                <p>Review member accounts and manage Pro access from one place.</p>
+            </div>
+            <span class="admin-welcome-mark" aria-hidden="true">管理</span>
+        </section>
+
+        <section class="admin-stats" aria-label="Account overview">
+            <article class="admin-stat">
+                <span class="stat-icon stat-icon-purple"><i class="fa-solid fa-users"></i></span>
+                <div><p>Total accounts</p><strong id="stat-total">—</strong></div>
+                <span class="stat-caption">registered learners</span>
+            </article>
+            <article class="admin-stat">
+                <span class="stat-icon stat-icon-coral"><i class="fa-solid fa-sparkles"></i></span>
+                <div><p>Pro members</p><strong id="stat-pro">—</strong></div>
+                <span class="stat-caption">AI study access</span>
+            </article>
+            <article class="admin-stat">
+                <span class="stat-icon stat-icon-green"><i class="fa-solid fa-user-shield"></i></span>
+                <div><p>Administrators</p><strong id="stat-admin">—</strong></div>
+                <span class="stat-caption">full feature access</span>
+            </article>
+        </section>
+
+        <section class="admin-panel">
+            <div class="admin-panel-heading">
+                <div>
+                    <p class="admin-eyebrow">MEMBERS</p>
+                    <h2>All accounts</h2>
+                    <p class="panel-description">Grant or remove Pro access for a learner. Administrator access is managed through server configuration.</p>
+                </div>
+                <button class="refresh-button" id="refresh-users" type="button">
+                    <i class="fa-solid fa-rotate"></i> Refresh
+                </button>
+            </div>
+
+            <div class="admin-toolbar">
+                <label class="admin-search">
+                    <i class="fa-solid fa-magnifying-glass"></i>
+                    <input id="user-search" type="search" placeholder="Search by email" autocomplete="off">
+                </label>
+                <span id="results-count" class="results-count" aria-live="polite"></span>
+            </div>
+
+            <p class="admin-alert hidden" id="admin-message" role="status" aria-live="polite"></p>
+            <div class="table-wrap">
+                <table class="user-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">Account</th>
+                            <th scope="col">Joined</th>
+                            <th scope="col">Access</th>
+                            <th scope="col" class="action-column">Plan management</th>
+                        </tr>
+                    </thead>
+                    <tbody id="admin-user-rows">
+                        <tr><td class="table-loading" colspan="4"><i class="fa-solid fa-circle-notch fa-spin"></i> Loading accounts...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+            <div class="admin-empty hidden" id="admin-empty">
+                <span><i class="fa-regular fa-folder-open"></i></span>
+                <strong>No accounts found</strong>
+                <p>Try a different email search.</p>
+            </div>
+        </section>
+        <p class="admin-footer-note"><i class="fa-solid fa-lock"></i> Changes apply immediately. Admin privileges cannot be changed here.</p>
+    </main>
+    <script src="/static/js/admin.js"></script>
+</body>
+</html>

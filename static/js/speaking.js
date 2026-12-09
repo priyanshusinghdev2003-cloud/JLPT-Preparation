@@ -171,11 +171,13 @@ const Speaking = (() => {
         loadCurrentPassage();
     }
 
-    function loadCurrentPassage() {
+    function loadCurrentPassage(restoreRefresh = true) {
         if (!passages || passages.length === 0) return;
         const p = passages[currentPassageIndex];
 
         document.getElementById("speaking-passage-title").textContent = p.title;
+        const levelLabel = document.getElementById("speaking-level-label");
+        if (levelLabel) levelLabel.textContent = p.level || App.currentLevel;
 
         // Render passage text with furigana or plain
         renderPassageText(p);
@@ -186,24 +188,100 @@ const Speaking = (() => {
         // Key vocabulary tags
         const tagsContainer = document.getElementById("passage-vocab-tags");
         if (p.vocabulary_notes && p.vocabulary_notes.length > 0) {
-            tagsContainer.innerHTML = p.vocabulary_notes.map(v => `
-                <span class="vocab-note-tag">${v}</span>
-            `).join("");
+            tagsContainer.replaceChildren();
+            p.vocabulary_notes.forEach(note => {
+                const tag = document.createElement("span");
+                tag.className = "vocab-note-tag";
+                tag.textContent = note;
+                tagsContainer.appendChild(tag);
+            });
         } else {
-            tagsContainer.innerHTML = "";
+            tagsContainer.replaceChildren();
         }
 
         // Reset evaluation card & transcription
         document.getElementById("evaluation-card").classList.add("hidden");
         clearTranscript();
+        if (restoreRefresh) restoreSavedRefresh(p, currentPassageIndex);
+    }
+
+    async function restoreSavedRefresh(passage, passageIndex) {
+        const button = document.getElementById("btn-refresh-speaking");
+        if (!button) return;
+        try {
+            const query = new URLSearchParams({
+                level: App.currentLevel,
+                lesson_id: passage.id
+            });
+            const response = await fetch(`/api/ai/speaking-refresh?${query}`);
+            if (!response.ok) return;
+            const result = await response.json();
+            button.disabled = Boolean(result.used_today);
+            if (result.data && passages[currentPassageIndex]?.id === passage.id && currentPassageIndex === passageIndex) {
+                passages[passageIndex] = { ...passage, ...result.data, furigana_text: "" };
+                loadCurrentPassage(false);
+            }
+        } catch (error) {
+            console.warn("Could not restore today's AI speaking refresh:", error);
+        }
+    }
+
+    async function refreshPassage() {
+        if (!passages || passages.length === 0) {
+            App.showToast("Choose a speaking passage first.", "info");
+            return;
+        }
+        const passage = passages[currentPassageIndex];
+        const button = document.getElementById("btn-refresh-speaking");
+        const label = button.innerHTML;
+        button.disabled = true;
+        button.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Generating...';
+        try {
+            const response = await fetch("/api/ai/speaking-refresh", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ level: App.currentLevel, lesson_id: passage.id })
+            });
+            const result = await response.json();
+            if (!response.ok) {
+                if (response.status === 401 || response.status === 403) App.openAccountModal();
+                throw new Error(result.error || "Could not refresh the speaking passage.");
+            }
+            passages[currentPassageIndex] = {
+                ...passage,
+                ...result.data,
+                furigana_text: ""
+            };
+            loadCurrentPassage();
+            button.disabled = true;
+            App.showToast("Speaking passage refreshed and saved for today.", "success");
+        } catch (error) {
+            button.disabled = false;
+            App.showToast(error.message || "Could not refresh the speaking passage.", "error");
+        } finally {
+            button.innerHTML = label;
+        }
     }
 
     function renderPassageText(p) {
         const box = document.getElementById("passage-display-box");
         if (!box) return;
 
-        // If furigana text is provided and contains ruby tags
-        if (p.furigana_text && p.furigana_text.includes("<ruby>")) {
+        if (Array.isArray(p.furigana) && p.furigana.length > 0) {
+            box.replaceChildren();
+            p.furigana.forEach(segment => {
+                if (!segment.reading) {
+                    box.appendChild(document.createTextNode(segment.text));
+                    return;
+                }
+                const ruby = document.createElement("ruby");
+                ruby.appendChild(document.createTextNode(segment.text));
+                const reading = document.createElement("rt");
+                reading.textContent = segment.reading;
+                ruby.appendChild(reading);
+                box.appendChild(ruby);
+            });
+        } else if (p.furigana_text && p.furigana_text.includes("<ruby>")) {
             box.innerHTML = p.furigana_text;
         } else {
             box.textContent = p.target_text;
@@ -397,6 +475,7 @@ const Speaking = (() => {
         stopAudio,
         toggleMicrophone,
         clearTranscript,
-        evaluateSpeech
+        evaluateSpeech,
+        refreshPassage
     };
 })();

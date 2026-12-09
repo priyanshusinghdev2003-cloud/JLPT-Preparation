@@ -11,6 +11,8 @@ const App = (() => {
     let kanjiList = [];
     let grammarList = [];
     let speakingList = [];
+    let currentAccount = null;
+    let mongoConfigured = false;
 
     // Theme (Dark / Light Mode)
     const THEME_STORAGE_KEY = "jlpt_theme";
@@ -241,7 +243,11 @@ const App = (() => {
             if (!raw) return { vocab: [], kanji: [], grammar: [] };
             const parsed = JSON.parse(raw);
             const normalizeIds = ids => Array.isArray(ids)
-                ? [...new Set(ids.map(Number).filter(id => Number.isSafeInteger(id) && id > 0))]
+                ? [...new Set(ids.map(id => {
+                    if (typeof id === "string" && /^private-[a-f0-9]{24}$/i.test(id)) return id;
+                    const numberId = Number(id);
+                    return Number.isSafeInteger(numberId) && numberId > 0 ? numberId : null;
+                }).filter(id => id !== null))]
                 : [];
             return {
                 vocab: normalizeIds(parsed.vocab),
@@ -410,6 +416,7 @@ const App = (() => {
     }
 
     function buildVocabCardHtml(item) {
+        const itemIdArg = typeof item.id === "string" ? `'${item.id}'` : item.id;
         const isItemLearned = isLearned('vocab', item.id);
         const sentencesHtml = (item.sentences || []).map((s) => `
             <div class="sentence-item">
@@ -434,7 +441,7 @@ const App = (() => {
                     </div>
                     <div style="display: flex; gap: 6px; align-items: center;">
                         <button class="btn-learned-toggle ${isItemLearned ? 'learned' : ''}" 
-                                onclick="App.toggleLearned('vocab', ${item.id})" 
+                                onclick="App.toggleLearned('vocab', ${itemIdArg})"
                                 title="${isItemLearned ? 'Move back to To Learn section' : 'Mark as Learned (moves to Learned section)'}">
                             <i class="fa-solid fa-${isItemLearned ? 'rotate-left' : 'bookmark'}"></i>
                             ${isItemLearned ? 'Move Back' : 'Mark Learned'}
@@ -442,12 +449,13 @@ const App = (() => {
                         <button class="btn-audio-circle" onclick="App.speakAudio('${item.word.replace(/'/g, "\\'")}', this)" title="Speak word">
                             <i class="fa-solid fa-volume-high"></i>
                         </button>
-                        <button class="btn-ghost-sm" onclick="App.deleteVocab(${item.id})" title="Delete word">
+                        <button class="btn-ghost-sm" onclick="App.deleteVocab(${itemIdArg})" title="Delete word">
                             <i class="fa-solid fa-trash-can"></i>
                         </button>
                     </div>
                 </div>
                 <div class="vocab-meaning">${item.meaning}</div>
+                ${item.is_private ? '<span class="private-item-badge">Private to your account</span>' : ''}
 
                 <div class="sentences-list">
                     ${sentencesHtml}
@@ -486,6 +494,7 @@ const App = (() => {
     }
 
     function buildKanjiCardHtml(item) {
+        const itemIdArg = typeof item.id === "string" ? `'${item.id}'` : item.id;
         const isItemLearned = isLearned('kanji', item.id);
         const compoundsHtml = (item.compounds || []).map(c => `
             <div class="compound-item">
@@ -525,7 +534,7 @@ const App = (() => {
                             </div>
                             <div style="display: flex; gap: 6px; align-items: center;">
                                 <button class="btn-learned-toggle ${isItemLearned ? 'learned' : ''}" 
-                                        onclick="App.toggleLearned('kanji', ${item.id})" 
+                                        onclick="App.toggleLearned('kanji', ${itemIdArg})"
                                         title="${isItemLearned ? 'Move back to To Learn section' : 'Mark as Learned (moves to Learned section)'}">
                                     <i class="fa-solid fa-${isItemLearned ? 'rotate-left' : 'bookmark'}"></i>
                                     ${isItemLearned ? 'Move Back' : 'Mark Learned'}
@@ -533,7 +542,7 @@ const App = (() => {
                                 <button class="btn-audio-circle" onclick="App.speakAudio('${item.character}', this)" title="Speak kanji">
                                     <i class="fa-solid fa-volume-high"></i>
                                 </button>
-                                <button class="btn-ghost-sm" onclick="App.deleteKanji(${item.id})" title="Delete kanji">
+                                <button class="btn-ghost-sm" onclick="App.deleteKanji(${itemIdArg})" title="Delete kanji">
                                     <i class="fa-solid fa-trash-can"></i>
                                 </button>
                             </div>
@@ -543,6 +552,7 @@ const App = (() => {
                                 <span class="pill-lbl on">ON</span>
                                 <span>${item.onyomi || '—'}</span>
                             </div>
+                            ${item.is_private ? '<span class="private-item-badge">Private to your account</span>' : ''}
                             <div class="reading-pill">
                                 <span class="pill-lbl kun">KUN</span>
                                 <span>${item.kunyomi || '—'}</span>
@@ -1001,6 +1011,7 @@ const App = (() => {
         });
 
         document.getElementById("btn-toggle-tts-speed")?.addEventListener("click", toggleTTSSpeed);
+        document.getElementById("ai-add-type")?.addEventListener("change", updateQuickAIAddPrompt);
     }
 
     function closeModals() {
@@ -1018,6 +1029,81 @@ const App = (() => {
     function openAddItemModal(type = 'vocab') {
         document.getElementById("modal-add-item").classList.remove("hidden");
         switchModalType(type);
+    }
+
+    function openQuickAIAdd(type) {
+        if (!currentAccount || (!currentAccount.is_pro && !currentAccount.is_admin)) {
+            closeModals();
+            openAccountModal();
+            showToast("Sign in to a Pro account to add private AI study items.", "info");
+            return;
+        }
+        const input = document.getElementById("ai-add-term");
+        document.getElementById("form-ai-add").reset();
+        document.getElementById("ai-add-type").value = type;
+        updateQuickAIAddPrompt();
+        document.getElementById("modal-ai-add").classList.remove("hidden");
+        input.focus();
+    }
+
+    function updateQuickAIAddPrompt() {
+        const isVocab = document.getElementById("ai-add-type").value === "vocab";
+        document.getElementById("ai-add-title").innerHTML = isVocab
+            ? '<i class="fa-solid fa-wand-magic-sparkles"></i> Add Vocabulary with AI'
+            : '<i class="fa-solid fa-wand-magic-sparkles"></i> Add Kanji with AI';
+        document.getElementById("ai-add-description").textContent =
+            `Generate all details for ${currentLevel} and save them privately to your account.`;
+        document.getElementById("ai-add-term-label").textContent =
+            isVocab ? "Japanese vocabulary word" : "Kanji character";
+        const input = document.getElementById("ai-add-term");
+        input.placeholder = isVocab ? "e.g. 食べる" : "e.g. 駐";
+        input.maxLength = isVocab ? 100 : 8;
+    }
+
+    async function submitAIAdd(event) {
+        event.preventDefault();
+        const type = document.getElementById("ai-add-type").value;
+        if (type !== "vocab" && type !== "kanji") return;
+        const termInput = document.getElementById("ai-add-term");
+        const term = termInput.value.trim();
+        if (!term) {
+            showToast("Enter a Japanese word or kanji first.", "error");
+            return;
+        }
+        const button = document.getElementById("btn-ai-add-submit");
+        const originalLabel = button.innerHTML;
+        button.disabled = true;
+        button.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Generating and saving...';
+        try {
+            const response = await fetch("/api/ai/add-item", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    type,
+                    level: currentLevel,
+                    term
+                })
+            });
+            const result = await response.json();
+            if (!response.ok) {
+                if (response.status === 401 || response.status === 403) {
+                    closeModals();
+                    openAccountModal();
+                }
+                throw new Error(result.error || "Could not generate and save the study item.");
+            }
+            closeModals();
+            event.target.reset();
+            const label = type === "vocab" ? "Vocabulary" : "Kanji";
+            showToast(`${label} "${term}" generated and added privately to ${currentLevel}.`, "success");
+            if (type === "vocab") await loadVocab();
+            else await loadKanji();
+        } catch (err) {
+            showToast(err.message || "Could not generate and save the study item.", "error");
+        } finally {
+            button.disabled = false;
+            button.innerHTML = originalLabel;
+        }
     }
 
     // --- Form Submissions ---
@@ -1160,12 +1246,14 @@ const App = (() => {
         const target_text = document.getElementById("speaking-target-text").value.trim();
         const furigana_text = document.getElementById("speaking-furigana-text").value.trim() || target_text;
         const english_translation = document.getElementById("speaking-english").value.trim();
+        const vocabulary_notes = document.getElementById("speaking-vocabulary-notes").value
+            .split(",").map(note => note.trim()).filter(Boolean);
 
         try {
             const res = await fetch("/api/speaking", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ level: currentLevel, title, target_text, furigana_text, english_translation })
+                body: JSON.stringify({ level: currentLevel, title, target_text, furigana_text, english_translation, vocabulary_notes })
             });
             const data = await res.json();
             if (data.error) throw new Error(data.error);
@@ -1174,6 +1262,230 @@ const App = (() => {
             e.target.reset();
             showToast(`Speaking lesson "${title}" added to ${currentLevel}!`, "success");
             loadSpeaking();
+        } catch (err) {
+            showToast(err.message, "error");
+        }
+    }
+
+    async function generateStudyData(kind, button) {
+        const payload = { type: kind, level: currentLevel };
+        if (kind === "vocab") {
+            payload.word = document.getElementById("vocab-word").value.trim();
+        } else if (kind === "kanji") {
+            payload.character = document.getElementById("kanji-character").value.trim();
+        } else if (kind === "grammar") {
+            payload.title = document.getElementById("grammar-title").value.trim();
+        } else {
+            payload.title = document.getElementById("speaking-title").value.trim();
+            payload.target_text = document.getElementById("speaking-target-text").value.trim();
+        }
+
+        const originalLabel = button.innerHTML;
+        button.disabled = true;
+        button.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Generating...';
+        try {
+            const response = await fetch("/api/ai/generate", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+            });
+            const result = await response.json();
+            if (!response.ok) {
+                if (response.status === 401 || response.status === 403) openAccountModal();
+                throw new Error(result.error || "AI generation failed.");
+            }
+
+            const generated = result.data;
+            if (kind === "vocab") {
+                document.getElementById("vocab-word").value = generated.word || payload.word;
+                document.getElementById("vocab-reading").value = generated.reading;
+                document.getElementById("vocab-meaning").value = generated.meaning;
+                fillSentenceBlocks("#vocab-sentences-wrapper", [".vocab-s-jp", ".vocab-s-rd", ".vocab-s-en"],
+                    generated.sentences, ["japanese", "reading", "english"]);
+            } else if (kind === "kanji") {
+                document.getElementById("kanji-character").value = generated.character || payload.character;
+                document.getElementById("kanji-onyomi").value = generated.onyomi;
+                document.getElementById("kanji-kunyomi").value = generated.kunyomi;
+                document.getElementById("kanji-meaning").value = generated.meaning;
+                fillSentenceBlocks("#kanji-compounds-wrapper",
+                    [".k-c-word", ".k-c-reading", ".k-c-meaning", ".k-c-sent", ".k-c-sent-en"],
+                    generated.compounds, ["word", "reading", "meaning", "sentence", "sentence_en"]);
+            } else if (kind === "grammar") {
+                document.getElementById("grammar-title").value = generated.title || payload.title;
+                document.getElementById("grammar-structure").value = generated.structure;
+                document.getElementById("grammar-meaning").value = generated.meaning;
+                fillSentenceBlocks("#grammar-sentences-wrapper", [".g-s-jp", ".g-s-rd", ".g-s-en"],
+                    generated.sentences, ["japanese", "reading", "english"]);
+            } else {
+                document.getElementById("speaking-title").value = generated.title || payload.title;
+                document.getElementById("speaking-target-text").value = generated.target_text;
+                document.getElementById("speaking-furigana-text").value = generated.target_text;
+                document.getElementById("speaking-english").value = generated.english_translation;
+                document.getElementById("speaking-vocabulary-notes").value = generated.vocabulary_notes.join(", ");
+                showToast("Speaking paragraph refreshed. Your daily AI refresh is used.", "success");
+                return;
+            }
+            showToast("AI study details filled. Review them before saving.", "success");
+        } catch (err) {
+            console.error("AI assist error:", err);
+            showToast(err.message || "AI generation failed.", "error");
+        } finally {
+            button.disabled = false;
+            button.innerHTML = originalLabel;
+        }
+    }
+
+    function fillSentenceBlocks(wrapperSelector, selectors, items, keys) {
+        const blocks = document.querySelectorAll(`${wrapperSelector} .sentence-input-block, ${wrapperSelector} .compound-input-block`);
+        blocks.forEach((block, index) => {
+            selectors.forEach((selector, fieldIndex) => {
+                const field = block.querySelector(selector);
+                if (field) field.value = items[index] ? items[index][keys[fieldIndex]] || "" : "";
+            });
+        });
+    }
+
+    async function refreshAccountState() {
+        try {
+            const response = await fetch("/api/auth/me");
+            const result = await response.json();
+            mongoConfigured = Boolean(result.mongodb_configured);
+            currentAccount = result.authenticated ? result.user : null;
+            renderAccountState();
+        } catch (err) {
+            console.error("Account status error:", err);
+            currentAccount = null;
+            mongoConfigured = false;
+            renderAccountState();
+        }
+    }
+
+    function renderAccountState() {
+        const label = document.getElementById("account-button-label");
+        const status = document.getElementById("account-status");
+        const authForms = document.getElementById("account-auth-forms");
+        const signedIn = document.getElementById("account-signed-in");
+        const adminPanel = document.getElementById("admin-account-panel");
+        const adminDashboardLink = document.getElementById("btn-admin-dashboard");
+        if (!label || !status) return;
+
+        if (!currentAccount) {
+            label.textContent = "Sign in";
+            if (adminDashboardLink) adminDashboardLink.classList.add("hidden");
+            authForms.classList.remove("hidden");
+            signedIn.classList.add("hidden");
+            adminPanel.classList.add("hidden");
+            status.textContent = mongoConfigured
+                ? "Create an account or sign in. AI assistance is available to Pro accounts."
+                : "Accounts and Pro AI require MongoDB. Configure MONGODB_URI on the server to enable them.";
+            return;
+        }
+
+        label.textContent = currentAccount.is_admin
+            ? "Admin account"
+            : (currentAccount.is_pro ? "Pro account" : "Free account");
+        if (adminDashboardLink) {
+            adminDashboardLink.classList.toggle("hidden", !currentAccount.is_admin);
+        }
+        authForms.classList.add("hidden");
+        signedIn.classList.remove("hidden");
+        status.textContent = currentAccount.is_admin
+            ? `${currentAccount.email} · Admin — all features enabled`
+            : `${currentAccount.email} · ${currentAccount.is_pro ? "Pro — AI assist enabled" : "Free — AI assist is unavailable"}`;
+        if (currentAccount.is_admin) {
+            adminPanel.classList.remove("hidden");
+            loadAdminUsers();
+        } else {
+            adminPanel.classList.add("hidden");
+        }
+    }
+
+    function openAccountModal() {
+        document.getElementById("modal-account").classList.remove("hidden");
+    }
+
+    function setAccountMode(mode) {
+        const registering = mode === "register";
+        document.getElementById("form-account-login").classList.toggle("hidden", registering);
+        document.getElementById("form-account-register").classList.toggle("hidden", !registering);
+        document.getElementById("account-login-tab").classList.toggle("active", !registering);
+        document.getElementById("account-register-tab").classList.toggle("active", registering);
+    }
+
+    async function submitAccount(event, action) {
+        event.preventDefault();
+        const formData = new FormData(event.target);
+        try {
+            const response = await fetch(`/api/auth/${action === "register" ? "register" : "login"}`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    email: formData.get("email"),
+                    password: formData.get("password"),
+                    admin_token: formData.get("admin_token")
+                })
+            });
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.error || "Account request failed.");
+            currentAccount = result.user;
+            event.target.reset();
+            renderAccountState();
+            showToast(action === "register" ? "Account created." : "Signed in.", "success");
+        } catch (err) {
+            showToast(err.message, "error");
+        }
+    }
+
+    async function logoutAccount() {
+        try {
+            const response = await fetch("/api/auth/logout", { method: "POST" });
+            if (!response.ok) throw new Error("Could not sign out.");
+            window.location.assign("/");
+        } catch (err) {
+            showToast(err.message, "error");
+        }
+    }
+
+    async function loadAdminUsers() {
+        const container = document.getElementById("admin-users-list");
+        try {
+            const response = await fetch("/api/admin/users");
+            const users = await response.json();
+            if (!response.ok) throw new Error(users.error || "Could not load accounts.");
+            container.replaceChildren();
+            users.forEach(user => {
+                const row = document.createElement("div");
+                row.className = "admin-user-row";
+                const email = document.createElement("span");
+                email.textContent = `${user.email} · ${user.is_admin ? "Admin" : (user.is_pro ? "Pro" : "Free")}`;
+                row.appendChild(email);
+                if (!user.is_admin) {
+                    const button = document.createElement("button");
+                    button.className = "btn btn-outline-sm";
+                    button.type = "button";
+                    button.textContent = user.is_pro ? "Remove Pro" : "Grant Pro";
+                    button.addEventListener("click", () => updateAccountPlan(user.id, !user.is_pro));
+                    row.appendChild(button);
+                }
+                container.appendChild(row);
+            });
+        } catch (err) {
+            container.textContent = err.message;
+        }
+    }
+
+    async function updateAccountPlan(userId, isPro) {
+        try {
+            const response = await fetch(`/api/admin/users/${encodeURIComponent(userId)}/plan`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ is_pro: isPro })
+            });
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.error || "Could not update account.");
+            if (currentAccount && currentAccount.id === result.id) currentAccount = result;
+            renderAccountState();
+            showToast(`${result.email} is now ${result.is_pro ? "Pro" : "Free"}.`, "success");
         } catch (err) {
             showToast(err.message, "error");
         }
@@ -1188,6 +1500,7 @@ const App = (() => {
         initModals();
         loadLevels();
         loadVoices();
+        refreshAccountState();
     });
 
     return {
@@ -1203,6 +1516,9 @@ const App = (() => {
         deleteKanji,
         deleteGrammar,
         openAddItemModal,
+        openQuickAIAdd,
+        updateQuickAIAddPrompt,
+        submitAIAdd,
         switchModalType,
         closeModals,
         handleCreateLevel,
@@ -1210,6 +1526,11 @@ const App = (() => {
         handleCreateKanji,
         handleCreateGrammar,
         handleCreateSpeaking,
+        generateStudyData,
+        openAccountModal,
+        setAccountMode,
+        submitAccount,
+        logoutAccount,
         showToast,
         toggleLearned,
         setFilter,

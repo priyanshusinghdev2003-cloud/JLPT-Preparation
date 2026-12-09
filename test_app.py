@@ -1,6 +1,8 @@
 import unittest
 import json
+from unittest.mock import MagicMock, patch
 from app import app
+import ai_service
 import database as db
 from seed_data import SEED_GRAMMAR
 
@@ -12,10 +14,43 @@ class JapaneseStudyAppTests(unittest.TestCase):
         response = self.client.get('/')
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"Nihongo Dojo", response.data)
+        self.assertIn("毎日の一歩が、".encode("utf-8"), response.data)
+        self.assertIn("日本語の自信に。".encode("utf-8"), response.data)
+        self.assertIn(b"landing-features", response.data)
+        self.assertIn(b"form-account-login", response.data)
+        self.assertNotIn(b"tab-vocab", response.data)
+
+    @patch("app._session_user", return_value={"_id": "test-user", "is_pro": True})
+    def test_signed_in_homepage_shows_study_dashboard(self, _mock_user):
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 200)
         self.assertIn(b"Speaking Lab", response.data)
         self.assertIn(b"Export PDF", response.data)
-        self.assertIn(b"html2pdf", response.data)
-        self.assertIn(b"filter-btn-vocab-learned", response.data)
+        self.assertIn(b"tab-vocab", response.data)
+        self.assertNotIn(b"landing-features", response.data)
+
+    @patch.dict("os.environ", {"JLPT_ADMIN_EMAIL": "admin@example.com"})
+    @patch("app.account_store.get_user_by_id")
+    def test_configured_admin_email_can_open_admin_dashboard(self, mock_get_user):
+        mock_get_user.return_value = {
+            "_id": "test-admin",
+            "email": "admin@example.com",
+            "is_admin": False
+        }
+        with self.client.session_transaction() as user_session:
+            user_session["user_id"] = "test-admin"
+
+        response = self.client.get("/admin")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Account management", response.data)
+        self.assertIn(b"admin@example.com", response.data)
+
+    @patch("app._session_user", return_value={"_id": "free-user", "is_admin": False})
+    def test_non_admin_cannot_open_admin_dashboard(self, _mock_user):
+        response = self.client.get("/admin")
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.headers["Location"], "/")
 
     def test_get_levels(self):
         response = self.client.get('/api/levels')
@@ -141,6 +176,462 @@ class JapaneseStudyAppTests(unittest.TestCase):
         self.assertTrue(data["accuracy"] > 85.0)
         self.assertIn("grade", data)
         self.assertIn("message", data)
+
+    @patch("app._session_user", return_value=None)
+    def test_ai_generation_requires_signed_in_pro_account(self, _mock_user):
+        response = self.client.post("/api/ai/generate", json={"type": "vocab", "word": "食べる"})
+        self.assertEqual(response.status_code, 401)
+
+    @patch("app._session_user", return_value={"is_pro": False})
+    def test_ai_generation_rejects_free_accounts(self, _mock_user):
+        response = self.client.post("/api/ai/generate", json={"type": "vocab", "word": "食べる"})
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(json.loads(response.data)["code"], "pro_required")
+
+    def test_kanji_ai_result_allows_missing_kunyomi(self):
+        result = {
+            "onyomi": "チュウ",
+            "kunyomi": "",
+            "meaning": "stop, reside, station",
+            "compounds": [
+                {
+                    "word": "駐車場",
+                    "reading": "ちゅうしゃじょう",
+                    "meaning": "parking lot",
+                    "sentence": "車を駐車場に止めてください。",
+                    "sentence_en": "Please park your car in the parking lot."
+                },
+                {
+                    "word": "駐輪場",
+                    "reading": "ちゅうりんじょう",
+                    "meaning": "bicycle parking lot",
+                    "sentence": "自転車は駐輪場に置いてください。",
+                    "sentence_en": "Please leave your bicycle in the bicycle parking area."
+                },
+                {
+                    "word": "駐在",
+                    "reading": "ちゅうざい",
+                    "meaning": "stationed",
+                    "sentence": "彼はアメリカに駐在している。",
+                    "sentence_en": "He is stationed in America."
+                }
+            ]
+        }
+
+        validated = ai_service._validate_result("kanji", result)
+
+        self.assertEqual(validated["kunyomi"], "")
+        self.assertEqual(len(validated["compounds"]), 3)
+
+    def test_speaking_ai_result_requires_furigana_matching_paragraph(self):
+        result = {
+            "target_text": "漢字です。",
+            "english_translation": "It is kanji.",
+            "furigana": [
+                {"text": "漢字", "reading": "かんじ"},
+                {"text": "です。", "reading": ""}
+            ],
+            "vocabulary_notes": ["漢字", "です", "文章"]
+        }
+
+        validated = ai_service._validate_result("speaking", result)
+        self.assertEqual("".join(item["text"] for item in validated["furigana"]), validated["target_text"])
+
+        result["furigana"][1]["text"] = "ます。"
+        with self.assertRaises(ai_service.AIServiceError):
+            ai_service._validate_result("speaking", result)
+
+    @patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"})
+    @patch("ai_service.urlopen")
+    def test_kanji_ai_response_adds_character_field_for_form(self, mock_urlopen):
+        provider_result = {
+            "onyomi": "チュウ",
+            "kunyomi": "",
+            "meaning": "stop, reside, station",
+            "compounds": [
+                {"word": "駐車場", "reading": "ちゅうしゃじょう", "meaning": "parking lot",
+                 "sentence": "車を駐車場に止めてください。", "sentence_en": "Please park your car."},
+                {"word": "駐輪場", "reading": "ちゅうりんじょう", "meaning": "bicycle parking",
+                 "sentence": "自転車は駐輪場に置いてください。", "sentence_en": "Park your bicycle."}
+            ]
+        }
+        response_body = json.dumps({
+            "candidates": [{"content": {"parts": [{"text": json.dumps(provider_result)}]}}]
+        }).encode("utf-8")
+        http_response = MagicMock()
+        http_response.__enter__.return_value = http_response
+        http_response.read.return_value = response_body
+        mock_urlopen.return_value = http_response
+
+        generated = ai_service.generate_study_data("kanji", {"level": "N3", "character": "駐"})
+
+        self.assertEqual(generated["character"], "駐")
+        self.assertEqual(generated["kunyomi"], "")
+
+    @patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"})
+    @patch("ai_service.urlopen")
+    def test_vocab_ai_accepts_singleton_array_and_sentence_meaning_alias(self, mock_urlopen):
+        provider_result = [{
+            "word": "駐",
+            "reading": "ちゅう",
+            "meaning": "parking, stopping",
+            "sentences": [
+                {
+                    "japanese": "ここに車を駐めることはできません。",
+                    "reading": "ここにくるまをとめることはできません。",
+                    "meaning": "You cannot park your car here."
+                },
+                {
+                    "japanese": "駅の近くに一時駐輪した。",
+                    "reading": "えきのちかくにいちじちゅうりんした。",
+                    "meaning": "I parked my bicycle temporarily near the station."
+                }
+            ]
+        }]
+        response_body = json.dumps({
+            "candidates": [{"content": {"parts": [{"text": json.dumps(provider_result, ensure_ascii=False)}]}}]
+        }).encode("utf-8")
+        http_response = MagicMock()
+        http_response.__enter__.return_value = http_response
+        http_response.read.return_value = response_body
+        mock_urlopen.return_value = http_response
+
+        generated = ai_service.generate_study_data(
+            "vocab",
+            {"level": "N3", "word": "駐"}
+        )
+
+        self.assertEqual(generated["word"], "駐")
+        self.assertEqual(generated["sentences"][0]["english"], "You cannot park your car here.")
+
+    @patch("app.ai_service.generate_study_data")
+    @patch("app._session_user", return_value={"_id": "test-user", "is_pro": True})
+    def test_pro_account_can_generate_vocabulary_data(self, _mock_user, mock_generate):
+        mock_generate.return_value = {
+            "reading": "たべる",
+            "meaning": "to eat",
+            "sentences": [
+                {"japanese": "りんごを食べます。", "reading": "りんごをたべます。", "english": "I eat an apple."},
+                {"japanese": "朝ご飯を食べました。", "reading": "あさごはんをたべました。", "english": "I ate breakfast."}
+            ]
+        }
+        response = self.client.post(
+            "/api/ai/generate",
+            json={"type": "vocab", "level": "N5", "word": "食べる"}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.data)["data"]["reading"], "たべる")
+        mock_generate.assert_called_once()
+
+    @patch("app.ai_service.generate_study_data")
+    @patch("app._session_user", return_value={"_id": "admin-user", "is_admin": True, "is_pro": False})
+    def test_admin_can_generate_ai_without_pro_plan(self, _mock_user, mock_generate):
+        mock_generate.return_value = {"reading": "たべる"}
+
+        response = self.client.post(
+            "/api/ai/generate",
+            json={"type": "vocab", "level": "N5", "word": "食べる"}
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+    @patch("app.account_store.add_private_study_item")
+    @patch("app.ai_service.generate_study_data")
+    @patch("app._session_user", return_value={"_id": "admin-user", "is_admin": True, "is_pro": False})
+    def test_admin_can_use_ai_add_without_pro_plan(self, _mock_user, mock_generate, mock_save):
+        mock_generate.return_value = {"word": "食べる"}
+        mock_save.return_value = {"id": "private-item", "word": "食べる"}
+
+        response = self.client.post("/api/ai/add-item", json={
+            "type": "vocab",
+            "level": "N5",
+            "term": "食べる"
+        })
+
+        self.assertEqual(response.status_code, 201)
+        mock_save.assert_called_once()
+
+    @patch("app.account_store.add_private_study_item")
+    @patch("app.ai_service.generate_study_data")
+    @patch("app._session_user", return_value={"_id": "test-user", "is_pro": True})
+    def test_ai_add_generates_and_saves_private_vocabulary_in_one_request(
+        self, _mock_user, mock_generate, mock_save
+    ):
+        generated = {
+            "word": "引っ越す",
+            "reading": "ひっこす",
+            "meaning": "to move house",
+            "sentences": [
+                {"japanese": "来月引っ越します。", "reading": "らいげつひっこします。", "english": "I am moving next month."},
+                {"japanese": "東京に引っ越しました。", "reading": "とうきょうにひっこしました。", "english": "I moved to Tokyo."}
+            ]
+        }
+        saved = {"id": "private-507f1f77bcf86cd799439011", **generated}
+        mock_generate.return_value = generated
+        mock_save.return_value = saved
+
+        response = self.client.post("/api/ai/add-item", json={
+            "type": "vocab",
+            "level": "N5",
+            "term": "引っ越す"
+        })
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(json.loads(response.data)["item"]["id"], saved["id"])
+        mock_save.assert_called_once_with("test-user", "vocab", "N5", generated)
+
+    @patch("app.account_store.add_private_study_item")
+    @patch("app.ai_service.generate_study_data")
+    @patch("app._session_user", return_value={"_id": "test-user", "is_pro": True})
+    def test_ai_add_generates_and_saves_private_kanji_in_one_request(
+        self, _mock_user, mock_generate, mock_save
+    ):
+        generated = {
+            "character": "駐",
+            "onyomi": "チュウ",
+            "kunyomi": "",
+            "meaning": "stop, reside, station",
+            "compounds": [
+                {"word": "駐車場", "reading": "ちゅうしゃじょう", "meaning": "parking lot",
+                 "sentence": "車を駐車場に止めてください。", "sentence_en": "Please park your car."},
+                {"word": "駐輪場", "reading": "ちゅうりんじょう", "meaning": "bicycle parking",
+                 "sentence": "自転車は駐輪場に置いてください。", "sentence_en": "Park your bicycle."}
+            ]
+        }
+        saved = {"id": "private-507f1f77bcf86cd799439012", **generated}
+        mock_generate.return_value = generated
+        mock_save.return_value = saved
+
+        response = self.client.post("/api/ai/add-item", json={
+            "type": "kanji",
+            "level": "N3",
+            "term": "駐"
+        })
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(json.loads(response.data)["item"]["character"], "駐")
+        mock_save.assert_called_once_with("test-user", "kanji", "N3", generated)
+
+    @patch("app.account_store.add_private_study_item")
+    @patch("app._session_user", return_value={"_id": "free-user", "is_pro": False})
+    def test_free_account_cannot_use_one_step_ai_add(self, _mock_user, mock_save):
+        response = self.client.post("/api/ai/add-item", json={
+            "type": "vocab",
+            "level": "N5",
+            "term": "食べる"
+        })
+
+        self.assertEqual(response.status_code, 403)
+        mock_save.assert_not_called()
+
+    @patch("app.account_store.get_private_study_items", return_value=[{
+        "id": "private-507f1f77bcf86cd799439011",
+        "level_code": "N5",
+        "word": "引っ越す",
+        "reading": "ひっこす",
+        "meaning": "to move house",
+        "sentences": [],
+        "is_private": True
+    }])
+    @patch("app._session_user", return_value={"_id": "test-user"})
+    def test_vocab_list_includes_only_current_users_private_items(self, _mock_user, mock_private_items):
+        response = self.client.get("/api/vocab?level=N5")
+
+        self.assertEqual(response.status_code, 200)
+        items = json.loads(response.data)
+        self.assertIn("private-507f1f77bcf86cd799439011", [item["id"] for item in items])
+        mock_private_items.assert_called_once_with("test-user", "vocab", "N5")
+
+    @patch("app.account_store.get_private_study_items")
+    @patch("app._session_user", return_value={"_id": "test-user"})
+    def test_private_kanji_is_listed_in_kanji_not_vocabulary(self, _mock_user, mock_private_items):
+        private_kanji = {
+            "id": "private-507f1f77bcf86cd799439011",
+            "level_code": "N3",
+            "character": "駐",
+            "meaning": "stop, reside, station",
+            "onyomi": "チュウ",
+            "kunyomi": "",
+            "compounds": [],
+            "is_private": True
+        }
+        mock_private_items.side_effect = lambda user_id, kind, level: (
+            [private_kanji] if kind == "kanji" else []
+        )
+
+        vocab_response = self.client.get("/api/vocab?level=N3")
+        kanji_response = self.client.get("/api/kanji?level=N3")
+
+        self.assertEqual(vocab_response.status_code, 200)
+        self.assertEqual(kanji_response.status_code, 200)
+        self.assertNotIn(
+            "private-507f1f77bcf86cd799439011",
+            [item["id"] for item in json.loads(vocab_response.data)]
+        )
+        self.assertIn(
+            "private-507f1f77bcf86cd799439011",
+            [item["id"] for item in json.loads(kanji_response.data)]
+        )
+        self.assertEqual(mock_private_items.call_args_list[0].args[1], "vocab")
+        self.assertEqual(mock_private_items.call_args_list[1].args[1], "kanji")
+
+    @patch("app.account_store.delete_private_study_item", return_value=True)
+    @patch("app._session_user", return_value={"_id": "test-user"})
+    def test_private_kanji_delete_is_scoped_to_signed_in_account(self, _mock_user, mock_delete):
+        item_id = "private-507f1f77bcf86cd799439011"
+
+        response = self.client.delete(f"/api/kanji/{item_id}")
+
+        self.assertEqual(response.status_code, 200)
+        mock_delete.assert_called_once_with("test-user", "kanji", item_id)
+
+    @patch.dict("os.environ", {
+        "JLPT_ADMIN_EMAIL": "admin@example.com",
+        "JLPT_ADMIN_BOOTSTRAP_TOKEN": "private-token"
+    })
+    @patch("app.account_store.register_user")
+    def test_initial_admin_registration_requires_bootstrap_token(self, mock_register):
+        response = self.client.post("/api/auth/register", json={
+            "email": "admin@example.com",
+            "password": "a-long-test-password"
+        })
+        self.assertEqual(response.status_code, 403)
+        mock_register.assert_not_called()
+
+    @patch("app.account_store.save_speaking_refresh")
+    @patch("app.ai_service.generate_study_data")
+    @patch("app.account_store.reserve_speaking_refresh", return_value=True)
+    @patch("app.account_store.get_today_speaking_refresh", return_value=None)
+    @patch("app._session_user", return_value={"_id": "admin-user", "is_admin": True, "is_pro": False})
+    def test_admin_can_refresh_speaking_without_pro_plan(
+        self, _mock_user, _mock_saved, _mock_reserve, mock_generate, mock_save
+    ):
+        lesson = db.get_speaking_lessons("N5")[0]
+        generated = {"target_text": "新しい文章です。"}
+        mock_generate.return_value = generated
+
+        response = self.client.post("/api/ai/speaking-refresh", json={
+            "level": "N5",
+            "lesson_id": lesson["id"]
+        })
+
+        self.assertEqual(response.status_code, 200)
+        mock_save.assert_called_once_with("admin-user", lesson["id"], "N5", generated)
+
+    @patch("app.account_store.set_pro_status", return_value={
+        "id": "learner-id",
+        "email": "learner@example.com",
+        "is_pro": True,
+        "is_admin": False
+    })
+    @patch("app._session_user", return_value={"_id": "admin-user", "is_admin": True})
+    def test_admin_can_grant_pro_access_from_admin_api(self, _mock_user, mock_set_pro):
+        response = self.client.patch(
+            "/api/admin/users/learner-id/plan",
+            json={"is_pro": True}
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(json.loads(response.data)["is_pro"])
+        mock_set_pro.assert_called_once_with("learner-id", True)
+
+    @patch("app.account_store.save_speaking_refresh")
+    @patch("app.ai_service.generate_study_data")
+    @patch("app.account_store.reserve_speaking_refresh", return_value=True)
+    @patch("app.account_store.get_today_speaking_refresh", return_value=None)
+    @patch("app._session_user", return_value={"_id": "test-user", "is_pro": True})
+    def test_pro_speaking_refresh_is_saved_to_user_daily_record(
+        self, _mock_user, _mock_saved, _mock_reserve, mock_generate, mock_save
+    ):
+        lesson = db.get_speaking_lessons("N5")[0]
+        generated = {
+            "target_text": "新しい文章です。",
+            "furigana": [
+                {"text": "新しい", "reading": "あたらしい"},
+                {"text": "文章", "reading": "ぶんしょう"},
+                {"text": "です。", "reading": ""}
+            ],
+            "english_translation": "This is a new passage.",
+            "vocabulary_notes": ["文章", "新しい", "です"]
+        }
+        mock_generate.return_value = generated
+        response = self.client.post("/api/ai/speaking-refresh", json={
+            "level": "N5",
+            "lesson_id": lesson["id"]
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.data)["data"], generated)
+        mock_generate.assert_called_once_with("speaking", {
+            "level": "N5",
+            "title": lesson["title"],
+            "target_text": lesson["target_text"]
+        })
+        mock_save.assert_called_once_with("test-user", lesson["id"], "N5", generated)
+
+    @patch("app.account_store.save_speaking_refresh")
+    @patch("app.ai_service.generate_study_data")
+    @patch("app.account_store.reserve_speaking_refresh")
+    @patch("app.account_store.get_today_speaking_refresh")
+    @patch("app._session_user", return_value={"_id": "test-user", "is_pro": True})
+    def test_legacy_speaking_refresh_can_be_upgraded_with_furigana(
+        self, _mock_user, mock_saved, mock_reserve, mock_generate, mock_save
+    ):
+        lesson = db.get_speaking_lessons("N5")[0]
+        mock_saved.return_value = {
+            "lesson_id": lesson["id"],
+            "level": "N5",
+            "data": {"target_text": "Old paragraph without readings."}
+        }
+        generated = {
+            "target_text": "新しい文章です。",
+            "furigana": [{"text": "新しい文章です。", "reading": "あたらしいぶんしょうです。"}],
+            "english_translation": "This is a new passage.",
+            "vocabulary_notes": ["文章", "新しい", "です"]
+        }
+        mock_generate.return_value = generated
+
+        response = self.client.post("/api/ai/speaking-refresh", json={
+            "level": "N5",
+            "lesson_id": lesson["id"]
+        })
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.data)["data"], generated)
+        mock_reserve.assert_not_called()
+        mock_save.assert_called_once_with("test-user", lesson["id"], "N5", generated)
+
+    @patch("app.account_store.get_today_speaking_refresh")
+    @patch("app._session_user", return_value={"_id": "test-user", "is_pro": True})
+    def test_legacy_speaking_refresh_is_offered_again_for_furigana_upgrade(self, _mock_user, mock_saved):
+        lesson = db.get_speaking_lessons("N5")[0]
+        mock_saved.return_value = {
+            "lesson_id": lesson["id"],
+            "level": "N5",
+            "data": {"target_text": "Old paragraph without readings."}
+        }
+
+        response = self.client.get(
+            f"/api/ai/speaking-refresh?level=N5&lesson_id={lesson['id']}"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.data), {"data": None, "used_today": False})
+
+    @patch("app.ai_service.generate_study_data")
+    @patch("app.account_store.get_today_speaking_refresh", return_value={
+        "lesson_id": 999,
+        "level": "N5",
+        "data": {"target_text": "Already refreshed."}
+    })
+    @patch("app._session_user", return_value={"_id": "test-user", "is_pro": True})
+    def test_speaking_ai_refresh_is_limited_to_once_per_day(self, _mock_user, _mock_saved, mock_generate):
+        response = self.client.post(
+            "/api/ai/speaking-refresh",
+            json={"level": "N5", "lesson_id": 1}
+        )
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(json.loads(response.data)["code"], "daily_limit_reached")
+        mock_generate.assert_not_called()
 
 if __name__ == '__main__':
     unittest.main()

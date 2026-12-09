@@ -61,6 +61,12 @@
                     <i class="fa-solid fa-moon" id="theme-toggle-icon"></i>
                     <span id="theme-toggle-label">Dark</span>
                 </button>
+                <a class="btn btn-outline-sm hidden" id="btn-admin-dashboard" href="/admin">
+                    <i class="fa-solid fa-user-shield"></i> Admin
+                </a>
+                <button class="btn btn-outline-sm" id="btn-account" type="button" onclick="App.openAccountModal()">
+                    <i class="fa-solid fa-user"></i> <span id="account-button-label">Sign in</span>
+                </button>
             </div>
         </div>
 
@@ -387,6 +393,9 @@
                     <p>Read level-appropriate Japanese paragraphs aloud. Our AI listens via your microphone, detects your pronunciation, and checks your reading accuracy!</p>
                 </div>
                 <div class="speaking-controls">
+                    <button class="btn btn-ai" id="btn-refresh-speaking" onclick="Speaking.refreshPassage()">
+                        <i class="fa-solid fa-wand-magic-sparkles"></i> <span>Refresh Passage with AI (Pro, 1/day)</span>
+                    </button>
                     <button class="btn btn-outline-sm" id="btn-toggle-furigana" onclick="Speaking.toggleFurigana()">
                         <i class="fa-solid fa-font"></i> <span id="furigana-toggle-text">Hide Furigana</span>
                     </button>
@@ -405,6 +414,7 @@
             <div class="speaking-studio-card">
                 <div class="studio-top">
                     <h3 id="speaking-passage-title">日本の四季 (Four Seasons in Japan)</h3>
+                    <span class="speaking-level-badge" id="speaking-level-label">N5</span>
                     <div class="studio-native-tts">
                         <button class="btn btn-speaker" id="btn-speak-passage" onclick="Speaking.playNativeReading()">
                             <i class="fa-solid fa-circle-play"></i> <span>Listen to Native Audio</span>
@@ -548,6 +558,12 @@
 
             <!-- FORM 1: VOCABULARY -->
             <form id="form-add-vocab" class="item-form active" onsubmit="App.handleCreateVocab(event)">
+                <div class="ai-add-callout">
+                    <span>Generate and save a private vocabulary entry in one step.</span>
+                    <button type="button" class="btn btn-ai" onclick="App.openQuickAIAdd('vocab')">
+                        <i class="fa-solid fa-wand-magic-sparkles"></i> AI Add (Pro)
+                    </button>
+                </div>
                 <div class="form-row">
                     <div class="form-group flex-1">
                         <label>Japanese Word / Kanji: *</label>
@@ -623,6 +639,12 @@
 
             <!-- FORM 2: KANJI -->
             <form id="form-add-kanji" class="item-form" onsubmit="App.handleCreateKanji(event)">
+                <div class="ai-add-callout">
+                    <span>Generate and save a private kanji entry in one step.</span>
+                    <button type="button" class="btn btn-ai" onclick="App.openQuickAIAdd('kanji')">
+                        <i class="fa-solid fa-wand-magic-sparkles"></i> AI Add (Pro)
+                    </button>
+                </div>
                 <div class="form-row">
                     <div class="form-group flex-1">
                         <label>Kanji Character: *</label>
@@ -788,10 +810,59 @@
                             </div>
                         </div>
                     </div>
+                    <div class="sentence-input-block">
+                        <div class="form-group">
+                            <label>Sentence 3 (Japanese - Optional):</label>
+                            <input type="text" class="g-s-jp" placeholder="Optional example sentence">
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group flex-1">
+                                <label>Reading Aid (Kana):</label>
+                                <input type="text" class="g-s-rd" placeholder="Kana reading">
+                            </div>
+                            <div class="form-group flex-1">
+                                <label>English Meaning:</label>
+                                <input type="text" class="g-s-en" placeholder="English translation">
+                            </div>
+                        </div>
+                    </div>
+                    <div class="sentence-input-block">
+                        <div class="form-group">
+                            <label>Sentence 4 (Japanese - Optional):</label>
+                            <input type="text" class="g-s-jp" placeholder="Optional example sentence">
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group flex-1">
+                                <label>Reading Aid (Kana):</label>
+                                <input type="text" class="g-s-rd" placeholder="Kana reading">
+                            </div>
+                            <div class="form-group flex-1">
+                                <label>English Meaning:</label>
+                                <input type="text" class="g-s-en" placeholder="English translation">
+                            </div>
+                        </div>
+                    </div>
+                    <div class="sentence-input-block">
+                        <div class="form-group">
+                            <label>Sentence 5 (Japanese - Optional):</label>
+                            <input type="text" class="g-s-jp" placeholder="Optional example sentence">
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group flex-1">
+                                <label>Reading Aid (Kana):</label>
+                                <input type="text" class="g-s-rd" placeholder="Kana reading">
+                            </div>
+                            <div class="form-group flex-1">
+                                <label>English Meaning:</label>
+                                <input type="text" class="g-s-en" placeholder="English translation">
+                            </div>
+                        </div>
+                    </div>
                 </div>
 
                 <div class="modal-footer">
                     <button type="button" class="btn btn-outline" onclick="App.closeModals()">Cancel</button>
+                    <button type="button" class="btn btn-ai" onclick="App.generateStudyData('grammar', this)"><i class="fa-solid fa-wand-magic-sparkles"></i> AI Fill (Pro)</button>
                     <button type="submit" class="btn btn-primary"><i class="fa-solid fa-save"></i> Save Grammar Point</button>
                 </div>
             </form>
@@ -814,10 +885,93 @@
                     <label>English Translation: *</label>
                     <textarea id="speaking-english" rows="3" required placeholder="English translation for learner comprehension..."></textarea>
                 </div>
+                <div class="form-group">
+                    <label>Vocabulary Notes (Optional, comma-separated):</label>
+                    <input type="text" id="speaking-vocabulary-notes" placeholder="e.g. 散歩, 景色, 気持ち">
+                </div>
 
                 <div class="modal-footer">
                     <button type="button" class="btn btn-outline" onclick="App.closeModals()">Cancel</button>
                     <button type="submit" class="btn btn-primary"><i class="fa-solid fa-save"></i> Save Speaking Lesson</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div class="modal-overlay hidden" id="modal-account">
+        <div class="modal-card">
+            <div class="modal-header">
+                <h3><i class="fa-solid fa-user-shield"></i> Account & Plan</h3>
+                <button class="modal-close" onclick="App.closeModals()">&times;</button>
+            </div>
+            <p id="account-status" class="account-status"></p>
+            <div id="account-auth-forms">
+                <div class="account-mode-tabs">
+                    <button type="button" class="modal-tab active" id="account-login-tab" onclick="App.setAccountMode('login')">Sign in</button>
+                    <button type="button" class="modal-tab" id="account-register-tab" onclick="App.setAccountMode('register')">Create account</button>
+                </div>
+                <form id="form-account-login" onsubmit="App.submitAccount(event, 'login')">
+                    <div class="form-group">
+                        <label>Email</label>
+                        <input type="email" name="email" autocomplete="email" required>
+                    </div>
+                    <div class="form-group">
+                        <label>Password</label>
+                        <input type="password" name="password" autocomplete="current-password" required>
+                    </div>
+                    <div class="modal-footer"><button class="btn btn-primary" type="submit">Sign in</button></div>
+                </form>
+                <form id="form-account-register" class="hidden" onsubmit="App.submitAccount(event, 'register')">
+                    <div class="form-group">
+                        <label>Email</label>
+                        <input type="email" name="email" autocomplete="email" required>
+                    </div>
+                    <div class="form-group">
+                        <label>Password (at least 10 characters)</label>
+                        <input type="password" name="password" minlength="10" autocomplete="new-password" required>
+                    </div>
+                    <div class="form-group">
+                        <label>Admin bootstrap token (configured administrator only)</label>
+                        <input type="password" name="admin_token" autocomplete="off">
+                    </div>
+                    <div class="modal-footer"><button class="btn btn-primary" type="submit">Create account</button></div>
+                </form>
+            </div>
+            <div id="account-signed-in" class="hidden">
+                <button class="btn btn-outline" type="button" onclick="App.logoutAccount()">Sign out</button>
+            </div>
+            <section id="admin-account-panel" class="hidden">
+                <h4>Manage Pro access</h4>
+                <p>Enable or disable Pro for an account.</p>
+                <div id="admin-users-list"></div>
+            </section>
+        </div>
+    </div>
+
+    <div class="modal-overlay hidden" id="modal-ai-add">
+        <div class="modal-card">
+            <div class="modal-header">
+                <h3 id="ai-add-title"><i class="fa-solid fa-wand-magic-sparkles"></i> Add with AI</h3>
+                <button class="modal-close" type="button" onclick="App.closeModals()">&times;</button>
+            </div>
+            <p id="ai-add-description" class="account-status"></p>
+            <form id="form-ai-add" onsubmit="App.submitAIAdd(event)">
+                <div class="form-group">
+                    <label for="ai-add-type">Add as</label>
+                    <select id="ai-add-type" required>
+                        <option value="vocab">Vocabulary word</option>
+                        <option value="kanji">Kanji character</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label id="ai-add-term-label" for="ai-add-term">Japanese word or kanji</label>
+                    <input type="text" id="ai-add-term" required maxlength="100" autocomplete="off">
+                </div>
+                <div class="modal-footer">
+                    <button class="btn btn-outline" type="button" onclick="App.closeModals()">Cancel</button>
+                    <button class="btn btn-ai" id="btn-ai-add-submit" type="submit">
+                        <i class="fa-solid fa-wand-magic-sparkles"></i> Generate & Add Privately
+                    </button>
                 </div>
             </form>
         </div>

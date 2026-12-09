@@ -1,10 +1,23 @@
 import os
 import re
+import secrets
 import unicodedata
-from flask import Flask, render_template, request, jsonify
+from flask import Flask, render_template, request, jsonify, session, redirect
+from dotenv import load_dotenv
+from pymongo.errors import PyMongoError
+from werkzeug.security import check_password_hash, generate_password_hash
+import account_store
+import ai_service
 import database as db
 
+load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
+
 app = Flask(__name__)
+app.secret_key = os.environ.get("FLASK_SECRET_KEY") or secrets.token_hex(32)
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax"
+)
 
 # Ensure database is created and seeded
 db.init_db()
@@ -55,7 +68,331 @@ def calculate_similarity(target, spoken):
 # --- Frontend Routes ---
 @app.route("/")
 def index():
+    try:
+        user = _session_user()
+    except (RuntimeError, PyMongoError):
+        app.logger.exception("Could not verify the current account session.")
+        return render_template(
+            "landing.html",
+            auth_error="Account services are temporarily unavailable. Please try again shortly."
+        ), 503
+    if not user:
+        return render_template("landing.html")
     return render_template("index.html")
+
+
+@app.route("/admin")
+def admin_dashboard():
+    try:
+        user = _session_user()
+    except (RuntimeError, PyMongoError):
+        app.logger.exception("Could not verify the current account session.")
+        return render_template(
+            "landing.html",
+            auth_error="Account services are temporarily unavailable. Please try again shortly."
+        ), 503
+    if not user or not user.get("is_admin"):
+        return redirect("/")
+    return render_template("admin.html", admin_email=user["email"])
+
+
+def _session_user():
+    user_id = session.get("user_id")
+    if not user_id:
+        return None
+    user = account_store.get_user_by_id(user_id)
+    if not user:
+        session.clear()
+    else:
+        configured_admin_email = os.environ.get("JLPT_ADMIN_EMAIL", "").strip().lower()
+        user_email = user.get("email", "")
+        if configured_admin_email and isinstance(user_email, str):
+            user["is_admin"] = bool(
+                user.get("is_admin") or user_email.strip().lower() == configured_admin_email
+            )
+    return user
+
+
+def _can_use_pro_features(user):
+    return bool(user and (user.get("is_pro") or user.get("is_admin")))
+
+
+@app.route("/api/auth/me")
+def auth_me():
+    try:
+        user = _session_user()
+    except (RuntimeError, PyMongoError) as exc:
+        return jsonify({"error": str(exc)}), 503
+    return jsonify({
+        "authenticated": bool(user),
+        "user": account_store.serialize_user(user),
+        "mongodb_configured": bool(os.environ.get("MONGODB_URI"))
+    })
+
+
+@app.route("/api/auth/register", methods=["POST"])
+def register_account():
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "A JSON object is required."}), 400
+    email = str(data.get("email", "")).strip().lower()
+    password = data.get("password", "")
+    if not isinstance(password, str) or len(password) < 10:
+        return jsonify({"error": "Password must be at least 10 characters."}), 400
+    if len(email) > 254 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        return jsonify({"error": "Enter a valid email address."}), 400
+    admin_email = os.environ.get("JLPT_ADMIN_EMAIL", "").strip().lower()
+    is_admin_email = bool(admin_email and email == admin_email)
+    if is_admin_email:
+        bootstrap_token = os.environ.get("JLPT_ADMIN_BOOTSTRAP_TOKEN", "")
+        supplied_token = data.get("admin_token", "")
+        if (
+            not bootstrap_token
+            or not isinstance(supplied_token, str)
+            or not secrets.compare_digest(supplied_token, bootstrap_token)
+        ):
+            return jsonify({"error": "The configured administrator email requires its bootstrap token."}), 403
+    try:
+        user = account_store.register_user(
+            email,
+            generate_password_hash(password),
+            is_admin=is_admin_email
+        )
+    except account_store.DuplicateAccountError:
+        return jsonify({"error": "An account with that email already exists."}), 409
+    except (RuntimeError, PyMongoError) as exc:
+        return jsonify({"error": str(exc)}), 503
+    session.clear()
+    session["user_id"] = user["id"]
+    return jsonify({"user": user}), 201
+
+
+@app.route("/api/auth/login", methods=["POST"])
+def login_account():
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "A JSON object is required."}), 400
+    email = str(data.get("email", "")).strip().lower()
+    password = data.get("password", "")
+    if not isinstance(password, str) or not email:
+        return jsonify({"error": "Email and password are required."}), 400
+    try:
+        user = account_store.get_user_by_email(email)
+    except (RuntimeError, PyMongoError) as exc:
+        return jsonify({"error": str(exc)}), 503
+    if not user or not check_password_hash(user["password_hash"], password):
+        return jsonify({"error": "Email or password is incorrect."}), 401
+    session.clear()
+    session["user_id"] = str(user["_id"])
+    return jsonify({"user": account_store.serialize_user(user)})
+
+
+@app.route("/api/auth/logout", methods=["POST"])
+def logout_account():
+    session.clear()
+    return jsonify({"success": True})
+
+
+@app.route("/api/admin/users")
+def admin_users():
+    try:
+        user = _session_user()
+        if not user:
+            return jsonify({"error": "Sign in to continue."}), 401
+        if not user.get("is_admin"):
+            return jsonify({"error": "Admin access is required."}), 403
+        return jsonify(account_store.list_users())
+    except (RuntimeError, PyMongoError) as exc:
+        return jsonify({"error": str(exc)}), 503
+
+
+@app.route("/api/admin/users/<user_id>/plan", methods=["PATCH"])
+def admin_set_user_plan(user_id):
+    try:
+        user = _session_user()
+        if not user:
+            return jsonify({"error": "Sign in to continue."}), 401
+        if not user.get("is_admin"):
+            return jsonify({"error": "Admin access is required."}), 403
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            return jsonify({"error": "A JSON object is required."}), 400
+        if not isinstance(data.get("is_pro"), bool):
+            return jsonify({"error": "is_pro must be a boolean."}), 400
+        updated_user = account_store.set_pro_status(user_id, data["is_pro"])
+        if not updated_user:
+            return jsonify({"error": "Account not found."}), 404
+        return jsonify(updated_user)
+    except (RuntimeError, PyMongoError) as exc:
+        return jsonify({"error": str(exc)}), 503
+
+
+@app.route("/api/ai/generate", methods=["POST"])
+def generate_ai_study_data():
+    try:
+        user = _session_user()
+        if not user:
+            return jsonify({"error": "Sign in to use AI assist.", "code": "login_required"}), 401
+        if not _can_use_pro_features(user):
+            return jsonify({
+                "error": "AI assist is available to Pro accounts only.",
+                "code": "pro_required"
+            }), 403
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            return jsonify({"error": "A JSON object is required."}), 400
+        kind = data.get("type")
+        if kind not in ("vocab", "kanji", "grammar"):
+            return jsonify({"error": "Choose vocabulary, kanji, or grammar."}), 400
+        try:
+            result = ai_service.generate_study_data(kind, data)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except ai_service.AIServiceError as exc:
+            return jsonify({"error": str(exc)}), 502
+
+        return jsonify({"data": result})
+    except (RuntimeError, PyMongoError) as exc:
+        return jsonify({"error": str(exc)}), 503
+
+
+@app.route("/api/ai/add-item", methods=["POST"])
+def add_ai_study_item():
+    try:
+        user = _session_user()
+        if not user:
+            return jsonify({"error": "Sign in to add a private AI item.", "code": "login_required"}), 401
+        if not _can_use_pro_features(user):
+            return jsonify({
+                "error": "AI item generation is available to Pro accounts only.",
+                "code": "pro_required"
+            }), 403
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            return jsonify({"error": "A JSON object is required."}), 400
+        kind = data.get("type")
+        level_code = data.get("level")
+        term = data.get("term")
+        if kind not in ("vocab", "kanji"):
+            return jsonify({"error": "AI Add supports vocabulary or kanji."}), 400
+        if not isinstance(level_code, str) or not isinstance(term, str) or not term.strip():
+            return jsonify({"error": "A level and vocabulary word or kanji are required."}), 400
+        level = db.get_level_by_code(level_code.strip())
+        if not level:
+            return jsonify({"error": f"Level {level_code} not found."}), 404
+        generation_input = {
+            "type": kind,
+            "level": level["code"],
+            "word" if kind == "vocab" else "character": term.strip()
+        }
+        try:
+            generated = ai_service.generate_study_data(kind, generation_input)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except ai_service.AIServiceError as exc:
+            return jsonify({"error": str(exc)}), 502
+
+        item = account_store.add_private_study_item(
+            str(user["_id"]), kind, level["code"], generated
+        )
+        return jsonify({"item": item}), 201
+    except (RuntimeError, PyMongoError) as exc:
+        return jsonify({"error": str(exc)}), 503
+
+
+@app.route("/api/ai/speaking-refresh", methods=["GET", "POST"])
+def speaking_ai_refresh():
+    try:
+        user = _session_user()
+        if not user:
+            return jsonify({"error": "Sign in to use AI assist.", "code": "login_required"}), 401
+        if not _can_use_pro_features(user):
+            return jsonify({
+                "error": "AI assist is available to Pro accounts only.",
+                "code": "pro_required"
+            }), 403
+        user_id = str(user["_id"])
+
+        if request.method == "GET":
+            saved = account_store.get_today_speaking_refresh(user_id)
+            lesson_id = request.args.get("lesson_id", type=int)
+            level_code = request.args.get("level", "").upper()
+            matches_lesson = bool(
+                saved
+                and saved.get("lesson_id") == lesson_id
+                and saved.get("level") == level_code
+            )
+            saved_data = saved.get("data") if matches_lesson else None
+            has_furigana = isinstance(saved_data, dict) and bool(saved_data.get("furigana"))
+            return jsonify({
+                "data": saved_data if has_furigana else None,
+                "used_today": bool(saved) and not (matches_lesson and not has_furigana)
+            })
+
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            return jsonify({"error": "A JSON object is required."}), 400
+        level_code = data.get("level")
+        lesson_id = data.get("lesson_id")
+        if (
+            not isinstance(level_code, str)
+            or not isinstance(lesson_id, int)
+            or isinstance(lesson_id, bool)
+            or lesson_id < 1
+        ):
+            return jsonify({"error": "A valid level and speaking lesson are required."}), 400
+        level_code = level_code.strip().upper()
+        lesson = next(
+            (item for item in db.get_speaking_lessons(level_code) if item["id"] == lesson_id),
+            None
+        )
+        if not lesson:
+            return jsonify({"error": "Speaking lesson not found for this level."}), 404
+
+        saved = account_store.get_today_speaking_refresh(user_id)
+        upgrade_legacy_refresh = False
+        if saved:
+            if saved.get("lesson_id") == lesson_id and saved.get("level") == level_code:
+                saved_data = saved.get("data")
+                if isinstance(saved_data, dict) and saved_data.get("furigana"):
+                    return jsonify({"data": saved_data, "used_today": True})
+                upgrade_legacy_refresh = True
+            else:
+                return jsonify({
+                    "error": "Your speaking paragraph refresh is used for today. Try again tomorrow.",
+                    "code": "daily_limit_reached"
+                }), 429
+        reserved_refresh = False
+        if not upgrade_legacy_refresh:
+            reserved_refresh = account_store.reserve_speaking_refresh(user_id)
+        if not upgrade_legacy_refresh and not reserved_refresh:
+            return jsonify({
+                "error": "Your speaking paragraph refresh is used for today. Try again tomorrow.",
+                "code": "daily_limit_reached"
+            }), 429
+        try:
+            generated = ai_service.generate_study_data("speaking", {
+                "level": level_code,
+                "title": lesson["title"],
+                "target_text": lesson["target_text"]
+            })
+            account_store.save_speaking_refresh(user_id, lesson_id, level_code, generated)
+        except ValueError as exc:
+            if reserved_refresh:
+                account_store.release_speaking_refresh(user_id)
+            return jsonify({"error": str(exc)}), 400
+        except ai_service.AIServiceError as exc:
+            if reserved_refresh:
+                account_store.release_speaking_refresh(user_id)
+            return jsonify({"error": str(exc)}), 502
+        except (RuntimeError, PyMongoError):
+            if reserved_refresh:
+                account_store.release_speaking_refresh(user_id)
+            raise
+        return jsonify({"data": generated, "used_today": True})
+    except (RuntimeError, PyMongoError) as exc:
+        return jsonify({"error": str(exc)}), 503
+
 
 # --- API Endpoints ---
 @app.route("/api/levels", methods=["GET", "POST"])
@@ -94,11 +431,34 @@ def vocab_endpoint():
 
     level_code = request.args.get("level")
     items = db.get_vocabulary(level_code)
+    try:
+        user = _session_user()
+        if user:
+            items.extend(account_store.get_private_study_items(
+                str(user["_id"]), "vocab", level_code
+            ))
+    except (RuntimeError, PyMongoError) as exc:
+        return jsonify({"error": str(exc)}), 503
     return jsonify(items)
 
-@app.route("/api/vocab/<int:item_id>", methods=["DELETE"])
+@app.route("/api/vocab/<item_id>", methods=["DELETE"])
 def delete_vocab_endpoint(item_id):
-    db.delete_vocabulary(item_id)
+    if item_id.startswith("private-"):
+        try:
+            user = _session_user()
+            if not user:
+                return jsonify({"error": "Sign in to delete this private item."}), 401
+            deleted = account_store.delete_private_study_item(
+                str(user["_id"]), "vocab", item_id
+            )
+        except (RuntimeError, PyMongoError) as exc:
+            return jsonify({"error": str(exc)}), 503
+        if not deleted:
+            return jsonify({"error": "Private vocabulary item not found."}), 404
+    elif item_id.isdigit():
+        db.delete_vocabulary(int(item_id))
+    else:
+        return jsonify({"error": "Vocabulary item not found."}), 404
     return jsonify({"success": True})
 
 @app.route("/api/kanji", methods=["GET", "POST"])
@@ -121,11 +481,34 @@ def kanji_endpoint():
 
     level_code = request.args.get("level")
     items = db.get_kanji(level_code)
+    try:
+        user = _session_user()
+        if user:
+            items.extend(account_store.get_private_study_items(
+                str(user["_id"]), "kanji", level_code
+            ))
+    except (RuntimeError, PyMongoError) as exc:
+        return jsonify({"error": str(exc)}), 503
     return jsonify(items)
 
-@app.route("/api/kanji/<int:item_id>", methods=["DELETE"])
+@app.route("/api/kanji/<item_id>", methods=["DELETE"])
 def delete_kanji_endpoint(item_id):
-    db.delete_kanji(item_id)
+    if item_id.startswith("private-"):
+        try:
+            user = _session_user()
+            if not user:
+                return jsonify({"error": "Sign in to delete this private item."}), 401
+            deleted = account_store.delete_private_study_item(
+                str(user["_id"]), "kanji", item_id
+            )
+        except (RuntimeError, PyMongoError) as exc:
+            return jsonify({"error": str(exc)}), 503
+        if not deleted:
+            return jsonify({"error": "Private kanji item not found."}), 404
+    elif item_id.isdigit():
+        db.delete_kanji(int(item_id))
+    else:
+        return jsonify({"error": "Kanji item not found."}), 404
     return jsonify({"success": True})
 
 @app.route("/api/grammar", methods=["GET", "POST"])
