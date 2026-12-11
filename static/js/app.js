@@ -469,12 +469,17 @@ const App = (() => {
                         <button class="btn-ghost-sm" onclick="App.deleteVocab(${itemIdArg})" title="Delete word">
                             <i class="fa-solid fa-trash-can"></i>
                         </button>
+                        <button class="btn-ghost-sm card-expand-toggle" type="button"
+                                aria-expanded="false" aria-label="Show example sentences"
+                                title="Show example sentences">
+                            <i class="fa-solid fa-chevron-down"></i>
+                        </button>
                     </div>
                 </div>
                 <div class="vocab-meaning">${item.meaning}</div>
                 ${item.is_private ? '<span class="private-item-badge">Private to your account</span>' : ''}
 
-                <div class="sentences-list">
+                <div class="sentences-list card-details hidden">
                     ${sentencesHtml}
                 </div>
             </div>
@@ -549,7 +554,7 @@ const App = (() => {
                                 <h3 class="kanji-meaning-title">${item.meaning}</h3>
                                 <span class="card-learned-ribbon"><i class="fa-solid fa-check"></i> Learned</span>
                             </div>
-                            <div style="display: flex; gap: 6px; align-items: center;">
+                            <div class="kanji-card-actions" style="display: flex; gap: 6px; align-items: center;">
                                 <button class="btn-learned-toggle ${isItemLearned ? 'learned' : ''}" 
                                         onclick="App.toggleLearned('kanji', ${itemIdArg})"
                                         title="${isItemLearned ? 'Move back to To Learn section' : 'Mark as Learned (moves to Learned section)'}">
@@ -561,6 +566,11 @@ const App = (() => {
                                 </button>
                                 <button class="btn-ghost-sm" onclick="App.deleteKanji(${itemIdArg})" title="Delete kanji">
                                     <i class="fa-solid fa-trash-can"></i>
+                                </button>
+                                <button class="btn-ghost-sm card-expand-toggle" type="button"
+                                        aria-expanded="false" aria-label="Show compounds and sentences"
+                                        title="Show compounds and sentences">
+                                    <i class="fa-solid fa-chevron-down"></i>
                                 </button>
                             </div>
                         </div>
@@ -578,7 +588,7 @@ const App = (() => {
                     </div>
                 </div>
 
-                <div class="compounds-section">
+                <div class="compounds-section card-details hidden">
                     <h4>Key Compounds (熟語) & Sentences:</h4>
                     ${compoundsHtml}
                 </div>
@@ -821,6 +831,50 @@ const App = (() => {
         if (gInput) {
             gInput.addEventListener("input", () => applyFilters('grammar'));
         }
+    }
+
+    function setStudyCardExpanded(card, expanded) {
+        const details = card.querySelector(".card-details");
+        const button = card.querySelector(".card-expand-toggle");
+        if (!details || !button) return;
+
+        details.classList.toggle("hidden", !expanded);
+        card.classList.toggle("is-expanded", expanded);
+        button.setAttribute("aria-expanded", String(expanded));
+
+        const label = expanded
+            ? (card.classList.contains("vocab-card") ? "Hide example sentences" : "Hide compounds and sentences")
+            : (card.classList.contains("vocab-card") ? "Show example sentences" : "Show compounds and sentences");
+        button.setAttribute("aria-label", label);
+        button.title = label;
+        button.innerHTML = `<i class="fa-solid fa-chevron-${expanded ? "up" : "down"}"></i>`;
+    }
+
+    function toggleStudyCard(card) {
+        const details = card.querySelector(".card-details");
+        if (!details) return;
+        setStudyCardExpanded(card, details.classList.contains("hidden"));
+    }
+
+    function initStudyCardExpansion() {
+        ["vocab-grid", "kanji-grid"].forEach(gridId => {
+            const grid = document.getElementById(gridId);
+            if (!grid) return;
+
+            grid.addEventListener("click", event => {
+                const card = event.target.closest(".vocab-card, .kanji-card");
+                if (!card || !grid.contains(card)) return;
+
+                const clickedToggle = event.target.closest(".card-expand-toggle");
+                if (!clickedToggle && event.target.closest("button, a, input, select, textarea")) return;
+
+                grid.querySelectorAll(".vocab-card.is-expanded, .kanji-card.is-expanded")
+                    .forEach(openCard => {
+                        if (openCard !== card) setStudyCardExpanded(openCard, false);
+                    });
+                toggleStudyCard(card);
+            });
+        });
     }
 
     // --- Export as PDF / Print Study Sheets ---
@@ -1514,6 +1568,7 @@ const App = (() => {
         initLazyObserver();
         initNavigation();
         initSearchFilters();
+        initStudyCardExpansion();
         initModals();
         loadLevels();
         loadVoices();

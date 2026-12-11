@@ -124,65 +124,6 @@
             </div>
         </section>
 
-        <section class="video-practice-panel" id="video-practice" aria-labelledby="video-practice-title">
-            <div class="video-practice-heading">
-                <div>
-                    <p class="reading-eyebrow">JAPANESE VIDEO STUDY</p>
-                    <h2 id="video-practice-title"><i class="fa-brands fa-youtube"></i> Learn from your videos</h2>
-                    <p>Import Japanese captions for a video you own, then follow along and look up words as they appear.</p>
-                </div>
-                <span class="video-practice-note">Caption-management permission is required; access tokens are not stored.</span>
-            </div>
-
-            <div class="video-import-form">
-                <label for="youtube-video-url">YouTube video link</label>
-                <div class="video-import-controls">
-                    <input type="url" id="youtube-video-url" placeholder="https://www.youtube.com/watch?v=…" autocomplete="url">
-                    <button class="btn btn-primary" id="btn-import-youtube" type="button">
-                        <i class="fa-solid fa-closed-captioning"></i> Import transcript
-                    </button>
-                </div>
-            </div>
-            <p class="video-import-status" id="video-import-status" role="status" aria-live="polite"></p>
-
-            <div class="video-study-workspace hidden" id="video-study-workspace">
-                <div class="video-study-grid">
-                    <div class="video-study-main">
-                        <div class="video-current-caption" id="video-current-caption" aria-live="polite">
-                            <p class="video-caption-label">Current dialogue · click a word to look it up</p>
-                            <div class="video-caption-text" id="video-caption-text"></div>
-                        </div>
-                        <div class="youtube-player-frame">
-                            <div id="youtube-player"></div>
-                        </div>
-                    </div>
-                    <aside class="video-word-panel" id="video-word-panel" aria-live="polite">
-                        <h3>Word details</h3>
-                        <p id="video-word-message">Click a word in the current caption to see its reading, meaning, and JLPT level.</p>
-                        <div id="video-word-results"></div>
-                    </aside>
-                </div>
-            </div>
-
-            <section class="video-favorites-panel" aria-labelledby="video-favorites-title">
-                <div class="video-favorites-heading">
-                    <div>
-                        <h3 id="video-favorites-title">Favorite video vocabulary</h3>
-                        <p>Saved in this browser.</p>
-                    </div>
-                    <span id="video-favorites-count">0 words</span>
-                </div>
-                <div id="video-favorites-list" class="video-favorites-list">
-                    <p class="video-favorites-empty">No favorite words saved yet.</p>
-                </div>
-            </section>
-            <p class="video-dictionary-attribution">
-                Word readings, definitions, and JLPT tags from
-                <a href="https://jisho.org" target="_blank" rel="noopener noreferrer">Jisho</a>
-                (JMdict).
-            </p>
-        </section>
-
         <!-- TAB 1: VOCABULARY -->
         <section id="tab-vocab" class="tab-content active">
             <div class="section-toolbar">
@@ -1124,7 +1065,6 @@
     <script src="/static/js/speaking.js"></script>
     <script src="/static/js/streaks.js"></script>
     <script src="/static/js/reading.js"></script>
-    <script src="/static/js/video_learning.js"></script>
 </body>
 </html>
  

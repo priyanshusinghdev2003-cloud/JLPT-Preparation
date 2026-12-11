@@ -10,7 +10,6 @@ from werkzeug.security import check_password_hash, generate_password_hash
 import account_store
 import ai_service
 import database as db
-import youtube_service
 
 load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
 
@@ -18,7 +17,9 @@ app = Flask(__name__)
 app.secret_key = os.environ.get("FLASK_SECRET_KEY") or secrets.token_hex(32)
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
-    SESSION_COOKIE_SAMESITE="Lax"
+    SESSION_COOKIE_SAMESITE="Lax",
+    PERMANENT_SESSION_LIFETIME=timedelta(days=7),
+    SESSION_REFRESH_EACH_REQUEST=False
 )
 
 # Ensure database is created and seeded
@@ -165,6 +166,7 @@ def register_account():
     except (RuntimeError, PyMongoError) as exc:
         return jsonify({"error": str(exc)}), 503
     session.clear()
+    session.permanent = True
     session["user_id"] = user["id"]
     return jsonify({"user": user}), 201
 
@@ -185,6 +187,7 @@ def login_account():
     if not user or not check_password_hash(user["password_hash"], password):
         return jsonify({"error": "Email or password is incorrect."}), 401
     session.clear()
+    session.permanent = True
     session["user_id"] = str(user["_id"])
     return jsonify({"user": account_store.serialize_user(user)})
 
@@ -612,91 +615,6 @@ def submit_reading_assessment():
         })
     except (RuntimeError, PyMongoError) as exc:
         return jsonify({"error": str(exc)}), 503
-
-
-def _youtube_oauth_result(result, status=200):
-    return render_template("youtube_oauth_result.html", result=result), status
-
-
-@app.route("/api/youtube/oauth/start")
-def start_youtube_oauth():
-    try:
-        video_id = youtube_service.extract_video_id(request.args.get("url", ""))
-    except ValueError as exc:
-        return _youtube_oauth_result({"error": str(exc)}, 400)
-
-    client_id = os.environ.get("YOUTUBE_OAUTH_CLIENT_ID")
-    client_secret = os.environ.get("YOUTUBE_OAUTH_CLIENT_SECRET")
-    redirect_uri = os.environ.get("YOUTUBE_OAUTH_REDIRECT_URI")
-    if not client_id or not client_secret or not redirect_uri:
-        return _youtube_oauth_result({
-            "error": (
-                "YouTube import is not configured. Set "
-                "YOUTUBE_OAUTH_CLIENT_ID, YOUTUBE_OAUTH_CLIENT_SECRET, and "
-                "YOUTUBE_OAUTH_REDIRECT_URI."
-            )
-        }, 503)
-
-    state = secrets.token_urlsafe(32)
-    session["youtube_caption_oauth"] = {"state": state, "video_id": video_id}
-    return redirect(youtube_service.build_authorization_url(
-        client_id, redirect_uri, state
-    ))
-
-
-@app.route("/api/youtube/oauth/callback")
-def youtube_oauth_callback():
-    pending = session.pop("youtube_caption_oauth", None)
-    state = request.args.get("state", "")
-    if (
-        not isinstance(pending, dict)
-        or not isinstance(pending.get("state"), str)
-        or not secrets.compare_digest(pending["state"], state)
-    ):
-        return _youtube_oauth_result({
-            "error": "YouTube authorization expired. Please import the video again."
-        }, 400)
-
-    provider_error = request.args.get("error")
-    if provider_error:
-        return _youtube_oauth_result({
-            "error": request.args.get("error_description")
-            or "YouTube authorization was not completed."
-        }, 400)
-
-    code = request.args.get("code")
-    if not code:
-        return _youtube_oauth_result({
-            "error": "Google did not return an authorization code."
-        }, 400)
-
-    try:
-        access_token = youtube_service.exchange_authorization_code(
-            code,
-            os.environ.get("YOUTUBE_OAUTH_CLIENT_ID", ""),
-            os.environ.get("YOUTUBE_OAUTH_CLIENT_SECRET", ""),
-            os.environ.get("YOUTUBE_OAUTH_REDIRECT_URI", "")
-        )
-        captions = youtube_service.fetch_japanese_transcript(
-            pending["video_id"], access_token
-        )
-        return _youtube_oauth_result({
-            "video_id": pending["video_id"],
-            "captions": captions
-        })
-    except youtube_service.YouTubeServiceError as exc:
-        return _youtube_oauth_result({"error": str(exc)}, 502)
-
-
-@app.route("/api/video/jisho")
-def video_jisho_lookup():
-    word = request.args.get("word", "").strip()
-    try:
-        return jsonify({"entries": youtube_service.lookup_jisho_word(word)})
-    except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
-    except youtube_service.YouTubeServiceError as exc:
-        return jsonify({"error": str(exc)}), 502
 
 
 # --- API Endpoints ---

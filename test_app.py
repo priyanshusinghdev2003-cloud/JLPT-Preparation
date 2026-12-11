@@ -1,6 +1,9 @@
 import unittest
 import json
+import os
+import tempfile
 from datetime import date, datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from io import BytesIO
 from urllib.error import HTTPError
 from unittest.mock import MagicMock, patch
@@ -8,7 +11,6 @@ from app import app
 import account_store
 import ai_service
 import database as db
-import youtube_service
 from seed_data import SEED_GRAMMAR
 
 class JapaneseStudyAppTests(unittest.TestCase):
@@ -32,7 +34,58 @@ class JapaneseStudyAppTests(unittest.TestCase):
         self.assertIn(b"Speaking Lab", response.data)
         self.assertIn(b"Export PDF", response.data)
         self.assertIn(b"tab-vocab", response.data)
+        self.assertNotIn(b"video-practice", response.data)
+        self.assertNotIn(b"Import transcript", response.data)
         self.assertNotIn(b"landing-features", response.data)
+
+    def test_video_import_routes_are_removed(self):
+        routes = (
+            "/api/youtube/oauth/start?url=https%3A%2F%2Fyoutu.be%2Fabcdefghijk",
+            "/api/youtube/oauth/callback",
+            "/api/video/jisho?word=%E7%B7%B4%E7%BF%92"
+        )
+        for route in routes:
+            with self.subTest(route=route):
+                self.assertEqual(self.client.get(route).status_code, 404)
+
+    @patch("app.account_store.get_user_by_email")
+    @patch("app.check_password_hash", return_value=True)
+    def test_login_session_persists_for_seven_days_without_sliding(
+        self, _mock_check_password, mock_get_user
+    ):
+        user = {
+            "_id": "507f1f77bcf86cd799439011",
+            "email": "learner@example.com",
+            "password_hash": "hashed-password",
+            "created_at": datetime.now(timezone.utc),
+            "is_pro": False,
+            "is_admin": False
+        }
+        mock_get_user.return_value = user
+
+        response = self.client.post("/api/auth/login", json={
+            "email": user["email"],
+            "password": "test-password"
+        })
+
+        self.assertEqual(response.status_code, 200)
+        cookie = response.headers["Set-Cookie"]
+        expires = next(
+            part.removeprefix("Expires=")
+            for part in cookie.split("; ")
+            if part.startswith("Expires=")
+        )
+        remaining = parsedate_to_datetime(expires) - datetime.now(timezone.utc)
+        self.assertGreater(remaining, timedelta(days=6, hours=23))
+        self.assertLessEqual(remaining, timedelta(days=7))
+        self.assertIn("HttpOnly", cookie)
+        with self.client.session_transaction() as browser_session:
+            self.assertTrue(browser_session.permanent)
+            self.assertEqual(browser_session["user_id"], user["_id"])
+
+        with patch("app.account_store.get_user_by_id", return_value=user):
+            next_response = self.client.get("/api/auth/me")
+        self.assertIsNone(next_response.headers.get("Set-Cookie"))
 
     @patch.dict("os.environ", {"JLPT_ADMIN_EMAIL": "admin@example.com"})
     @patch("app.account_store.get_user_by_id")
@@ -123,6 +176,36 @@ class JapaneseStudyAppTests(unittest.TestCase):
             and all(sentence.get("japanese") and sentence.get("english") for sentence in item["sentences"])
             for item in grammar
         ))
+
+    def test_n3_vocab_seed_is_removed_without_deleting_custom_vocab(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(db, "DB_PATH", os.path.join(temp_dir, "test.db")):
+                db.init_db()
+                self.assertEqual(db.get_vocabulary("N3"), [])
+                self.assertTrue(db.get_vocabulary("N4"))
+
+                conn = db.get_connection()
+                n3_id = conn.execute(
+                    "SELECT id FROM levels WHERE code = 'N3'"
+                ).fetchone()["id"]
+                conn.execute(
+                    "INSERT INTO vocabulary (level_id, word, reading, meaning, sentences) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (n3_id, "解決する", "かいけつする",
+                     "to solve; to resolve (a problem)", "[]")
+                )
+                conn.execute("DELETE FROM schema_migrations")
+                conn.commit()
+                conn.close()
+
+                custom_id = db.add_vocabulary(
+                    "N3", "自作単語", "じさくたんご", "my custom word", []
+                )
+                db.init_db()
+
+                n3_vocab = db.get_vocabulary("N3")
+                self.assertEqual([item["id"] for item in n3_vocab], [custom_id])
+                self.assertTrue(db.get_vocabulary("N4"))
 
     def test_quiz_item_filters(self):
         response = self.client.get('/api/vocab?level=N5')
@@ -421,142 +504,6 @@ class JapaneseStudyAppTests(unittest.TestCase):
         result["questions"][0]["answer_index"] = 4
         with self.assertRaises(ai_service.AIServiceError):
             ai_service._validate_result("reading", result)
-
-    def test_extract_youtube_video_id_accepts_supported_links_only(self):
-        self.assertEqual(
-            youtube_service.extract_video_id("https://www.youtube.com/watch?v=abcdefghijk"),
-            "abcdefghijk"
-        )
-        self.assertEqual(
-            youtube_service.extract_video_id("https://youtu.be/abcdefghijk"),
-            "abcdefghijk"
-        )
-        with self.assertRaises(ValueError):
-            youtube_service.extract_video_id("https://youtube.com.example.org/watch?v=abcdefghijk")
-
-    @patch("youtube_service.urlopen")
-    def test_video_transcript_import_adds_furigana_to_japanese_captions(self, mock_urlopen):
-        tracks = {
-            "items": [{
-                "id": "japanese-caption",
-                "snippet": {"language": "ja", "status": "serving"}
-            }]
-        }
-        vtt = (
-            "WEBVTT\n\n"
-            "00:00:00.000 --> 00:00:02.500\n"
-            "日本語を勉強します。\n\n"
-        )
-        mock_urlopen.side_effect = [
-            BytesIO(json.dumps(tracks).encode("utf-8")),
-            BytesIO(vtt.encode("utf-8"))
-        ]
-
-        captions = youtube_service.fetch_japanese_transcript("abcdefghijk", "test-token")
-
-        self.assertEqual(captions[0]["text"], "日本語を勉強します。")
-        japanese = next(token for token in captions[0]["tokens"] if token["text"] == "日本語")
-        self.assertEqual(japanese["reading"], "にほんご")
-        self.assertEqual(mock_urlopen.call_count, 2)
-
-    @patch("youtube_service.urlopen")
-    def test_video_transcript_import_reports_missing_japanese_captions(self, mock_urlopen):
-        mock_urlopen.return_value = BytesIO(json.dumps({
-            "items": [{
-                "id": "english-caption",
-                "snippet": {"language": "en", "status": "serving"}
-            }]
-        }).encode("utf-8"))
-
-        with self.assertRaisesRegex(
-            youtube_service.TranscriptNotFoundError,
-            "Japanese transcript not found"
-        ):
-            youtube_service.fetch_japanese_transcript("abcdefghijk", "test-token")
-
-    @patch("youtube_service.urlopen")
-    def test_jisho_lookup_includes_meaning_and_jlpt_level(self, mock_urlopen):
-        mock_urlopen.return_value = BytesIO(json.dumps({
-            "meta": {"status": 200},
-            "data": [{
-                "slug": "練習",
-                "jlpt": ["jlpt-n3"],
-                "japanese": [{"word": "練習", "reading": "れんしゅう"}],
-                "senses": [{"english_definitions": ["practice", "training"]}]
-            }]
-        }).encode("utf-8"))
-
-        entries = youtube_service.lookup_jisho_word("練習")
-
-        self.assertEqual(entries[0]["reading"], "れんしゅう")
-        self.assertEqual(entries[0]["meanings"][0], "practice")
-        self.assertEqual(entries[0]["jlpt_levels"], ["JLPT N3"])
-
-    def test_video_jisho_route_returns_dictionary_entries(self):
-        entry = {
-            "word": "練習",
-            "reading": "れんしゅう",
-            "meanings": ["practice"],
-            "jlpt_levels": ["JLPT N3"],
-            "jisho_url": "https://jisho.org/search/%E7%B7%B4%E7%BF%92"
-        }
-        with patch("app.youtube_service.lookup_jisho_word", return_value=[entry]):
-            response = self.client.get("/api/video/jisho?word=%E7%B7%B4%E7%BF%92")
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.get_json()["entries"], [entry])
-
-    def test_youtube_oauth_start_reports_missing_configuration(self):
-        with patch.dict("os.environ", {
-            "YOUTUBE_OAUTH_CLIENT_ID": "",
-            "YOUTUBE_OAUTH_CLIENT_SECRET": "",
-            "YOUTUBE_OAUTH_REDIRECT_URI": ""
-        }):
-            response = self.client.get(
-                "/api/youtube/oauth/start?url=https%3A%2F%2Fyoutu.be%2Fabcdefghijk"
-            )
-
-        self.assertEqual(response.status_code, 503)
-        self.assertIn(b"YOUTUBE_OAUTH_CLIENT_ID", response.data)
-
-    def test_youtube_oauth_callback_returns_imported_captions_to_popup(self):
-        captions = [{
-            "start": 0.0,
-            "end": 1.0,
-            "text": "日本語",
-            "tokens": [{"text": "日本語", "reading": "にほんご"}]
-        }]
-        with self.client.session_transaction() as browser_session:
-            browser_session["youtube_caption_oauth"] = {
-                "state": "expected-state",
-                "video_id": "abcdefghijk"
-            }
-
-        with patch.dict("os.environ", {
-            "YOUTUBE_OAUTH_CLIENT_ID": "test-client",
-            "YOUTUBE_OAUTH_CLIENT_SECRET": "test-secret",
-            "YOUTUBE_OAUTH_REDIRECT_URI": "http://localhost/callback"
-        }), patch(
-            "app.youtube_service.exchange_authorization_code",
-            return_value="temporary-token"
-        ) as exchange, patch(
-            "app.youtube_service.fetch_japanese_transcript",
-            return_value=captions
-        ) as fetch:
-            response = self.client.get(
-                "/api/youtube/oauth/callback?state=expected-state&code=test-code"
-            )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertIn(b"jlpt-youtube-import-result", response.data)
-        self.assertIn(b"\\u65e5\\u672c\\u8a9e", response.data)
-        exchange.assert_called_once_with(
-            "test-code",
-            "test-client",
-            "test-secret",
-            "http://localhost/callback"
-        )
-        fetch.assert_called_once_with("abcdefghijk", "temporary-token")
 
     @patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"})
     @patch("ai_service.urlopen")

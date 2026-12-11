@@ -1,6 +1,6 @@
 """
 Pre-populated rich starter datasets for JLPT Japanese Study App.
-Includes authentic N5, N4, and N3 content for:
+Includes N5 and N4 vocabulary, plus kanji, grammar, and speaking content for N5, N4, and N3:
 - Vocabulary with readings, meanings, and 2-3 full example sentences
 - Kanji with Onyomi, Kunyomi, meanings, and 2-4 compound words (jukugo) with sentences
 - Grammar points with structures, explanations, and 2-5 example sentences
@@ -132,38 +132,6 @@ SEED_VOCABULARY = {
                 {"japanese": "留学はとても素晴らしい経験でした。", "reading": "りゅうがくは とても すばらしい けいけんでした。", "english": "Studying abroad was a truly wonderful experience."},
                 {"japanese": "アルバイトの経験はありますか。", "reading": "アルバイトの けいけんは ありますか。", "english": "Do you have any part-time job experience?"},
                 {"japanese": "失敗も大切な経験の一つです。", "reading": "しっぱいも たいせつな けいけんの ひとつです。", "english": "Failure is also an important experience."}
-            ]
-        }
-    ],
-    "N3": [
-        {
-            "word": "解決する",
-            "reading": "かいけつする",
-            "meaning": "to solve; to resolve (a problem)",
-            "sentences": [
-                {"japanese": "みんなで協力して問題を解決しました。", "reading": "みんなで きょうりょくして もんだいを かいけつしました。", "english": "We cooperated together to resolve the problem."},
-                {"japanese": "この問題は時間が経てば自然に解決するでしょう。", "reading": "このもんだいは じかんが たてば しぜんに かいけつするでしょう。", "english": "This issue will likely resolve itself with time."},
-                {"japanese": "トラブルを素早く解決する能力が求められます。", "reading": "トラブルを すばやく かいけつする のうりょくが もとめられます。", "english": "The ability to resolve troubles swiftly is required."}
-            ]
-        },
-        {
-            "word": "影響",
-            "reading": "えいきょう",
-            "meaning": "influence; effect",
-            "sentences": [
-                {"japanese": "台風の影響で電車が遅れています。", "reading": "たいふうの えいきょうで でんしゃが おくれています。", "english": "Trains are delayed due to the influence of the typhoon."},
-                {"japanese": "彼の言葉は私の人生に大きな影響を与えました。", "reading": "かれの ことばは わたしの じんせいに おおきな えいきょうを あたえました。", "english": "His words had a major influence on my life."},
-                {"japanese": "親の行動は子どもに強く影響します。", "reading": "おやの こうどうは こどもに つよく えいきょうします。", "english": "Parents' behavior strongly influences children."}
-            ]
-        },
-        {
-            "word": "集中する",
-            "reading": "しゅうちゅうする",
-            "meaning": "to concentrate; to focus",
-            "sentences": [
-                {"japanese": "静かな部屋で勉強に集中できました。", "reading": "しずかな へやで べんきょうに しゅうちゅうできました。", "english": "I was able to concentrate on studying in a quiet room."},
-                {"japanese": "運転中は前方に集中してください。", "reading": "うんてんちゅうは ぜんぽうに しゅうちゅうしてください。", "english": "Please focus on the road ahead while driving."},
-                {"japanese": "短時間に集中して仕事を終わらせましょう。", "reading": "たんじかんに しゅうちゅうして しごとを おわらせましょう。", "english": "Let's concentrate and finish the work in a short time."}
             ]
         }
     ]

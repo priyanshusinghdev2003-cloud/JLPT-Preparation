@@ -19,6 +19,12 @@ def init_db():
     cursor = conn.cursor()
 
     cursor.execute("""
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+        name TEXT PRIMARY KEY
+    );
+    """)
+
+    cursor.execute("""
     CREATE TABLE IF NOT EXISTS levels (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         code TEXT UNIQUE NOT NULL,
@@ -84,9 +90,37 @@ def init_db():
     count = cursor.fetchone()[0]
     if count == 0:
         seed_initial_data(conn)
+    remove_legacy_n3_vocabulary(conn)
     sync_n4_grammar(conn)
 
     conn.close()
+
+def remove_legacy_n3_vocabulary(conn):
+    migration_name = "remove_legacy_n3_vocabulary_seed"
+    migrated = conn.execute(
+        "SELECT 1 FROM schema_migrations WHERE name = ?",
+        (migration_name,)
+    ).fetchone()
+    if migrated:
+        return
+
+    level = conn.execute("SELECT id FROM levels WHERE code = 'N3'").fetchone()
+    if level:
+        legacy_items = (
+            ("解決する", "かいけつする", "to solve; to resolve (a problem)"),
+            ("影響", "えいきょう", "influence; effect"),
+            ("集中する", "しゅうちゅうする", "to concentrate; to focus"),
+        )
+        conn.executemany(
+            "DELETE FROM vocabulary WHERE level_id = ? AND word = ? AND reading = ? AND meaning = ?",
+            [(level["id"], *item) for item in legacy_items]
+        )
+
+    conn.execute(
+        "INSERT INTO schema_migrations (name) VALUES (?)",
+        (migration_name,)
+    )
+    conn.commit()
 
 def sync_n4_grammar(conn):
     level = conn.execute("SELECT id FROM levels WHERE code = 'N4'").fetchone()
