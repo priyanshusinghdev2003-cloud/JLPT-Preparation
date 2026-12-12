@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>日本語道場 - JLPT Japanese Study & Speaking Portal</title>
+    <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
     <!-- Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -91,6 +92,10 @@
                 <button class="nav-tab" data-tab="reading">
                     <i class="fa-solid fa-book-open-reader"></i>
                     <span>Reading Practice</span>
+                </button>
+                <button class="nav-tab" data-tab="favorites">
+                    <i class="fa-solid fa-heart"></i>
+                    <span>Favorite Words</span>
                 </button>
                 <button class="nav-tab nav-tab-highlight" data-tab="games">
                     <i class="fa-solid fa-gamepad"></i>
@@ -320,11 +325,38 @@
                     <p id="reading-result-score"></p>
                     <p id="reading-result-streak"></p>
                 </div>
+                <article class="reading-passage-card reading-results-passage">
+                    <h3 id="reading-results-passage-title"></h3>
+                    <div class="reading-passage" id="reading-results-passage"></div>
+                </article>
                 <div class="reading-review" id="reading-review"></div>
                 <button class="btn btn-primary" id="btn-new-reading" type="button" onclick="ReadingPractice.generate()">
                     Try another passage
                 </button>
             </section>
+        </section>
+
+        <section id="tab-favorites" class="tab-content">
+            <div class="favorites-header">
+                <div>
+                    <h2><i class="fa-solid fa-heart"></i> Favorite Words</h2>
+                    <p>Keep a personal word list independent of JLPT levels. AI adds readings, meanings, and examples (Pro feature).</p>
+                </div>
+                <form id="favorite-add-form" class="favorite-add-form">
+                    <label class="sr-only" for="favorite-word-input">Japanese word</label>
+                    <input type="text" id="favorite-word-input" maxlength="100" required
+                           placeholder="Enter a Japanese word, e.g. 懐かしい">
+                    <button class="btn btn-primary" id="favorite-add-button" type="submit">
+                        <i class="fa-solid fa-wand-magic-sparkles"></i> Add with AI
+                    </button>
+                </form>
+            </div>
+            <p id="favorites-message" class="favorites-message" role="status" aria-live="polite"></p>
+            <div id="favorites-grid" class="cards-grid"></div>
+            <div id="favorites-empty" class="empty-state hidden">
+                <i class="fa-regular fa-heart empty-icon"></i>
+                <p>No favorite words yet. Add a Japanese word above to get started.</p>
+            </div>
         </section>
 
         <!-- TAB 5: GAMES & QUIZZES -->

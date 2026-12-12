@@ -26,6 +26,8 @@ const ReadingPractice = (() => {
         document.getElementById("reading-results").classList.add("hidden");
         document.getElementById("reading-questions").replaceChildren();
         document.getElementById("reading-review").replaceChildren();
+        document.getElementById("reading-results-passage-title").textContent = "";
+        document.getElementById("reading-results-passage").textContent = "";
         document.getElementById("btn-generate-reading").disabled = false;
         document.getElementById("btn-start-reading").disabled = false;
         document.getElementById("btn-submit-reading").disabled = false;
@@ -202,6 +204,8 @@ const ReadingPractice = (() => {
             `Score: ${result.score} / ${result.total}${result.passed ? " · Pass" : " · Not passed"}`;
         document.getElementById("reading-result-streak").textContent =
             `Reading streak: ${result.streak.streak_weeks} complete ${result.streak.streak_weeks === 1 ? "week" : "weeks"} in a row.`;
+        document.getElementById("reading-results-passage-title").textContent = assessment.title;
+        document.getElementById("reading-results-passage").textContent = assessment.passage;
         PracticeStreaks.render("reading", result.streak);
         renderReview(result.review);
         assessment = null;
@@ -241,6 +245,10 @@ const ReadingPractice = (() => {
     }
 
     function onLevelChange(level) {
+        if (!document.getElementById("reading-results").classList.contains("hidden")) {
+            updateLevel(level);
+            return;
+        }
         clearAttempt();
         updateLevel(level);
     }

@@ -33,9 +33,17 @@ class JapaneseStudyAppTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"Speaking Lab", response.data)
         self.assertIn(b"Export PDF", response.data)
+        self.assertIn(b"Favorite Words", response.data)
         self.assertIn(b"tab-vocab", response.data)
         self.assertNotIn(b"video-practice", response.data)
         self.assertNotIn(b"Import transcript", response.data)
+
+    def test_favicon_is_available(self):
+        response = self.client.get("/static/favicon.svg")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"<svg", response.data)
+        response.close()
         self.assertNotIn(b"landing-features", response.data)
 
     def test_video_import_routes_are_removed(self):
@@ -220,6 +228,91 @@ class JapaneseStudyAppTests(unittest.TestCase):
         remaining = self.client.get(f'/api/quiz/vocab?level=N5&exclude_ids={first_id}')
         self.assertEqual(remaining.status_code, 200)
         self.assertNotIn(first_id, [item["id"] for item in json.loads(remaining.data)])
+
+    @patch("app.account_store.get_private_study_items")
+    @patch("app._session_user", return_value={"_id": "test-user"})
+    def test_vocab_quiz_includes_private_words_from_selected_level(self, _mock_user, mock_private_items):
+        private_items = [
+            {
+                "id": f"private-{index:024x}",
+                "level_code": "N3",
+                "word": f"単語{index}",
+                "reading": f"たんご{index}",
+                "meaning": f"word {index}",
+                "sentences": [],
+                "is_private": True
+            }
+            for index in range(1, 6)
+        ]
+        mock_private_items.return_value = private_items
+
+        response = self.client.get("/api/quiz/vocab?level=N3")
+
+        self.assertEqual(response.status_code, 200)
+        quiz = json.loads(response.data)
+        self.assertEqual(len(quiz), 5)
+        self.assertEqual(
+            {item["id"] for item in quiz},
+            {item["id"] for item in private_items}
+        )
+        filtered_response = self.client.get(
+            f"/api/quiz/vocab?level=N3&include_ids={private_items[2]['id']}"
+        )
+        self.assertEqual(filtered_response.status_code, 200)
+        self.assertEqual(
+            [item["id"] for item in json.loads(filtered_response.data)],
+            [private_items[2]["id"]]
+        )
+        self.assertEqual(mock_private_items.call_count, 2)
+
+    @patch("app.account_store.get_favorite_vocabulary", return_value=[
+        {"id": "favorite-507f1f77bcf86cd799439011", "word": "懐かしい"}
+    ])
+    @patch("app._session_user", return_value={"_id": "test-user"})
+    def test_favorite_words_are_loaded_for_the_signed_in_account(
+        self, _mock_user, mock_get_favorites
+    ):
+        response = self.client.get("/api/favorites")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.data)[0]["word"], "懐かしい")
+        mock_get_favorites.assert_called_once_with("test-user")
+
+    @patch("app.account_store.delete_favorite_vocabulary", return_value=True)
+    @patch("app._session_user", return_value={"_id": "test-user"})
+    def test_favorite_delete_is_scoped_to_signed_in_account(self, _mock_user, mock_delete):
+        item_id = "favorite-507f1f77bcf86cd799439011"
+
+        response = self.client.delete(f"/api/favorites/{item_id}")
+
+        self.assertEqual(response.status_code, 200)
+        mock_delete.assert_called_once_with("test-user", item_id)
+
+    @patch("app.account_store.add_favorite_vocabulary")
+    @patch("app.ai_service.generate_study_data")
+    @patch("app._session_user", return_value={"_id": "test-user", "is_pro": True})
+    def test_ai_add_favorite_is_not_bound_to_a_jlpt_level(
+        self, _mock_user, mock_generate, mock_save
+    ):
+        generated = {
+            "word": "懐かしい",
+            "reading": "なつかしい",
+            "meaning": "nostalgic",
+            "sentences": []
+        }
+        saved = {"id": "favorite-507f1f77bcf86cd799439011", **generated}
+        mock_generate.return_value = generated
+        mock_save.return_value = saved
+
+        response = self.client.post("/api/ai/add-favorite", json={"word": "懐かしい"})
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(json.loads(response.data)["item"]["id"], saved["id"])
+        mock_generate.assert_called_once_with("vocab", {
+            "level_independent": True,
+            "word": "懐かしい"
+        })
+        mock_save.assert_called_once_with("test-user", generated)
 
     def test_speaking_endpoints(self):
         response = self.client.get('/api/speaking?level=N5')

@@ -9,6 +9,7 @@ const App = (() => {
     let levels = [];
     const LEVEL_STORAGE_KEY = "jlpt_current_level";
     let vocabList = [];
+    let favoriteList = [];
     let kanjiList = [];
     let grammarList = [];
     let speakingList = [];
@@ -811,8 +812,150 @@ const App = (() => {
                 if (targetContent) {
                     targetContent.classList.add("active");
                 }
+                document.body.classList.toggle("favorites-mode", tab.dataset.tab === "favorites");
+                if (tab.dataset.tab === "favorites") loadFavorites();
             });
         });
+    }
+
+    async function loadFavorites() {
+        const grid = document.getElementById("favorites-grid");
+        const empty = document.getElementById("favorites-empty");
+        const message = document.getElementById("favorites-message");
+        if (!grid || !empty || !message) return;
+        message.textContent = "";
+        try {
+            const response = await fetch("/api/favorites");
+            const result = await response.json();
+            if (!response.ok) {
+                if (response.status === 401) {
+                    favoriteList = [];
+                    renderFavoriteCards();
+                    message.textContent = "Sign in to save and view favorite words.";
+                    return;
+                }
+                throw new Error(result.error || "Could not load favorite words.");
+            }
+            favoriteList = result;
+            renderFavoriteCards();
+        } catch (error) {
+            message.textContent = error.message || "Could not load favorite words.";
+        }
+    }
+
+    function renderFavoriteCards() {
+        const grid = document.getElementById("favorites-grid");
+        const empty = document.getElementById("favorites-empty");
+        grid.replaceChildren();
+        empty.classList.toggle("hidden", favoriteList.length > 0);
+
+        favoriteList.forEach(item => {
+            const card = document.createElement("article");
+            card.className = "card vocab-card favorite-word-card";
+
+            const header = document.createElement("div");
+            header.className = "card-header";
+            const wordInfo = document.createElement("div");
+            wordInfo.className = "vocab-main";
+            const word = document.createElement("span");
+            word.className = "vocab-word";
+            word.textContent = item.word;
+            const reading = document.createElement("span");
+            reading.className = "vocab-reading";
+            reading.textContent = `【${item.reading}】`;
+            wordInfo.append(word, reading);
+
+            const actions = document.createElement("div");
+            actions.className = "favorite-word-actions";
+            const audioButton = document.createElement("button");
+            audioButton.className = "btn-audio-circle";
+            audioButton.type = "button";
+            audioButton.title = "Speak word";
+            audioButton.innerHTML = '<i class="fa-solid fa-volume-high"></i>';
+            audioButton.addEventListener("click", () => speakAudio(item.word, audioButton));
+            const removeButton = document.createElement("button");
+            removeButton.className = "btn-ghost-sm";
+            removeButton.type = "button";
+            removeButton.title = "Remove favorite";
+            removeButton.innerHTML = '<i class="fa-solid fa-trash-can"></i>';
+            removeButton.addEventListener("click", () => deleteFavorite(item.id));
+            actions.append(audioButton, removeButton);
+            header.append(wordInfo, actions);
+
+            const meaning = document.createElement("div");
+            meaning.className = "vocab-meaning";
+            meaning.textContent = item.meaning;
+            card.append(header, meaning);
+            (item.sentences || []).forEach(sentence => {
+                const example = document.createElement("div");
+                example.className = "sentence-item";
+                const japanese = document.createElement("span");
+                japanese.className = "sentence-jp";
+                japanese.textContent = sentence.japanese;
+                const sentenceReading = document.createElement("span");
+                sentenceReading.className = "sentence-reading";
+                sentenceReading.textContent = sentence.reading || "";
+                const english = document.createElement("span");
+                english.className = "sentence-en";
+                english.textContent = sentence.english;
+                example.append(japanese, sentenceReading, english);
+                card.appendChild(example);
+            });
+            grid.appendChild(card);
+        });
+    }
+
+    async function deleteFavorite(itemId) {
+        try {
+            const response = await fetch(`/api/favorites/${encodeURIComponent(itemId)}`, {
+                method: "DELETE"
+            });
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.error || "Could not remove favorite word.");
+            favoriteList = favoriteList.filter(item => item.id !== itemId);
+            renderFavoriteCards();
+            showToast("Favorite word removed.", "info");
+        } catch (error) {
+            showToast(error.message || "Could not remove favorite word.", "error");
+        }
+    }
+
+    async function addFavorite(event) {
+        event.preventDefault();
+        const input = document.getElementById("favorite-word-input");
+        const button = document.getElementById("favorite-add-button");
+        const message = document.getElementById("favorites-message");
+        const word = input.value.trim();
+        if (!word) return;
+
+        button.disabled = true;
+        message.textContent = "Generating vocabulary details...";
+        try {
+            const response = await fetch("/api/ai/add-favorite", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ word })
+            });
+            const result = await response.json();
+            if (!response.ok) {
+                if (response.status === 401 || response.status === 403) openAccountModal();
+                throw new Error(result.error || "Could not add favorite word.");
+            }
+            input.value = "";
+            favoriteList.unshift(result.item);
+            renderFavoriteCards();
+            message.textContent = "";
+            showToast(`"${word}" added to Favorite Words.`, "success");
+        } catch (error) {
+            message.textContent = error.message || "Could not add favorite word.";
+        } finally {
+            button.disabled = false;
+        }
+    }
+
+    function initFavorites() {
+        const form = document.getElementById("favorite-add-form");
+        if (form) form.addEventListener("submit", addFavorite);
     }
 
     // --- Search Filters ---
@@ -1501,6 +1644,7 @@ const App = (() => {
             currentAccount = result.user;
             event.target.reset();
             renderAccountState();
+            if (document.querySelector('.nav-tab[data-tab="favorites"].active')) loadFavorites();
             showToast(action === "register" ? "Account created." : "Signed in.", "success");
         } catch (err) {
             showToast(err.message, "error");
@@ -1567,6 +1711,7 @@ const App = (() => {
         initTheme();
         initLazyObserver();
         initNavigation();
+        initFavorites();
         initSearchFilters();
         initStudyCardExpansion();
         initModals();

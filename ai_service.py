@@ -21,12 +21,17 @@ def _prompt_for(kind, data):
         word = word.strip()
         if not word or len(word) > 100:
             raise ValueError("Enter a Japanese vocabulary word (up to 100 characters) first.")
+        level_context = (
+            "General Japanese vocabulary; do not restrict the word to a JLPT level."
+            if data.get("level_independent") is True
+            else f"Level: {level}."
+        )
         return (
-            "Create JLPT vocabulary study data. Return JSON with keys word, reading, meaning, sentences. "
+            "Create Japanese vocabulary study data. Return JSON with keys word, reading, meaning, sentences. "
             "Return one JSON object, not an array. Copy word exactly from the input. "
             "Provide a kana reading, concise English meaning, and 2 or 3 example sentences. "
             "Each sentence must contain japanese, reading, and english string fields. "
-            f"Level: {level}. Word: {json.dumps(word, ensure_ascii=False)}"
+            f"{level_context} Word: {json.dumps(word, ensure_ascii=False)}"
         )
     if kind == "kanji":
         character = data.get("character", "")

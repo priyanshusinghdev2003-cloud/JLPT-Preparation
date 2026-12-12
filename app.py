@@ -305,6 +305,63 @@ def add_ai_study_item():
         return jsonify({"error": str(exc)}), 503
 
 
+@app.route("/api/ai/add-favorite", methods=["POST"])
+def add_ai_favorite_vocabulary():
+    try:
+        user = _session_user()
+        if not user:
+            return jsonify({"error": "Sign in to add a favorite word.", "code": "login_required"}), 401
+        if not _can_use_pro_features(user):
+            return jsonify({
+                "error": "AI item generation is available to Pro accounts only.",
+                "code": "pro_required"
+            }), 403
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            return jsonify({"error": "A JSON object is required."}), 400
+        word = data.get("word")
+        if not isinstance(word, str) or not word.strip() or len(word.strip()) > 100:
+            return jsonify({"error": "Enter a Japanese vocabulary word (up to 100 characters)."}), 400
+        try:
+            generated = ai_service.generate_study_data("vocab", {
+                "level_independent": True,
+                "word": word.strip()
+            })
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except ai_service.AIServiceError as exc:
+            return jsonify({"error": str(exc)}), 502
+
+        item = account_store.add_favorite_vocabulary(str(user["_id"]), generated)
+        return jsonify({"item": item}), 201
+    except (RuntimeError, PyMongoError) as exc:
+        return jsonify({"error": str(exc)}), 503
+
+
+@app.route("/api/favorites", methods=["GET"])
+def favorite_vocabulary():
+    try:
+        user = _session_user()
+        if not user:
+            return jsonify({"error": "Sign in to view your favorite words.", "code": "login_required"}), 401
+        return jsonify(account_store.get_favorite_vocabulary(str(user["_id"])))
+    except (RuntimeError, PyMongoError) as exc:
+        return jsonify({"error": str(exc)}), 503
+
+
+@app.route("/api/favorites/<item_id>", methods=["DELETE"])
+def delete_favorite_vocabulary(item_id):
+    try:
+        user = _session_user()
+        if not user:
+            return jsonify({"error": "Sign in to remove favorite words.", "code": "login_required"}), 401
+        if not account_store.delete_favorite_vocabulary(str(user["_id"]), item_id):
+            return jsonify({"error": "Favorite word not found."}), 404
+        return jsonify({"success": True})
+    except (RuntimeError, PyMongoError) as exc:
+        return jsonify({"error": str(exc)}), 503
+
+
 @app.route("/api/ai/speaking-refresh", methods=["GET", "POST"])
 def speaking_ai_refresh():
     try:
@@ -791,6 +848,8 @@ def _parse_id_list(param_name):
         part = part.strip()
         if part.isdigit():
             ids.append(int(part))
+        elif re.fullmatch(r"private-[a-f0-9]{24}", part, re.IGNORECASE):
+            ids.append(part)
     return ids
 
 # --- Quizzes / Games ---
@@ -801,7 +860,18 @@ def quiz_vocab():
     count = int(request.args.get("count", 10))
     include_ids = _parse_id_list("include_ids")
     exclude_ids = _parse_id_list("exclude_ids")
-    quiz = db.generate_vocab_quiz(level_code, mode=mode, count=count, include_ids=include_ids, exclude_ids=exclude_ids)
+    try:
+        user = _session_user()
+        private_items = (
+            account_store.get_private_study_items(str(user["_id"]), "vocab")
+            if user else []
+        )
+    except (RuntimeError, PyMongoError) as exc:
+        return jsonify({"error": str(exc)}), 503
+    quiz = db.generate_vocab_quiz(
+        level_code, mode=mode, count=count, include_ids=include_ids,
+        exclude_ids=exclude_ids, additional_items=private_items
+    )
     return jsonify(quiz)
 
 @app.route("/api/quiz/kanji")

@@ -51,6 +51,12 @@ const Games = (() => {
 
             let res = await fetch(url);
             let data = await res.json();
+            if (!res.ok) {
+                throw new Error(data.error || "Failed to load quiz");
+            }
+            if (!Array.isArray(data)) {
+                throw new Error("The quiz response was invalid.");
+            }
 
             if ((!data || data.length === 0) && quizPool === "learned") {
                 App.showToast(`No learned ${itemType} items found in level ${level}.`, "info");

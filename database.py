@@ -429,16 +429,24 @@ def _filter_quiz_items(items, include_ids=None, exclude_ids=None):
         return [x for x in items if x["id"] not in id_set]
     return items
 
-def generate_vocab_quiz(level_code, mode="word_to_meaning", count=10, include_ids=None, exclude_ids=None):
+def generate_vocab_quiz(
+    level_code, mode="word_to_meaning", count=10, include_ids=None,
+    exclude_ids=None, additional_items=None
+):
     """
     mode:
     - 'word_to_meaning': Given Japanese word + reading -> choose correct English meaning
     - 'meaning_to_word': Given English meaning -> choose correct Japanese word (word + reading)
     """
+    additional_items = additional_items or []
     level_items = get_vocabulary(level_code)
+    level_items.extend(
+        item for item in additional_items
+        if item.get("level_code", "").upper() == level_code.upper()
+    )
     items = _filter_quiz_items(level_items, include_ids, exclude_ids)
     # If this level has fewer than 4 items, also pull from other levels to ensure 4 options
-    all_items = get_vocabulary() if len(level_items) < 4 else level_items
+    all_items = [*get_vocabulary(), *additional_items] if len(level_items) < 4 else level_items
     if not items:
         return []
 

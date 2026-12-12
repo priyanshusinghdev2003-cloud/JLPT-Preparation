@@ -27,6 +27,9 @@ def get_database():
             _database[collection_name].create_index(
                 [("user_id", 1), ("level_code", 1), ("created_at", -1)]
             )
+        _database.favorite_vocabulary.create_index(
+            [("user_id", 1), ("created_at", -1)]
+        )
         _database.reading_assessments.create_index("expires_at", expireAfterSeconds=0)
         _database.practice_streak_weeks.create_index(
             [("user_id", 1), ("activity", 1), ("week_start", 1)],
@@ -302,6 +305,48 @@ def delete_private_study_item(user_id, kind, item_id):
     if not ObjectId.is_valid(object_id):
         return False
     result = _private_collection(kind).delete_one({
+        "_id": ObjectId(object_id),
+        "user_id": user_id
+    })
+    return result.deleted_count == 1
+
+
+def _serialize_favorite_vocabulary(document):
+    item = {
+        key: value
+        for key, value in document.items()
+        if key not in ("_id", "user_id", "created_at")
+    }
+    item["id"] = f"favorite-{document['_id']}"
+    return item
+
+
+def add_favorite_vocabulary(user_id, data):
+    item = {
+        "user_id": user_id,
+        "created_at": datetime.now(timezone.utc),
+        **data
+    }
+    result = get_database().favorite_vocabulary.insert_one(item)
+    item["_id"] = result.inserted_id
+    return _serialize_favorite_vocabulary(item)
+
+
+def get_favorite_vocabulary(user_id):
+    documents = get_database().favorite_vocabulary.find(
+        {"user_id": user_id}
+    ).sort("created_at", -1)
+    return [_serialize_favorite_vocabulary(item) for item in documents]
+
+
+def delete_favorite_vocabulary(user_id, item_id):
+    prefix = "favorite-"
+    if not item_id.startswith(prefix):
+        return False
+    object_id = item_id[len(prefix):]
+    if not ObjectId.is_valid(object_id):
+        return False
+    result = get_database().favorite_vocabulary.delete_one({
         "_id": ObjectId(object_id),
         "user_id": user_id
     })
